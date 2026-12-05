@@ -65,47 +65,7 @@ const closeModals = (page) => page.evaluate(() => document.querySelectorAll('.nm
   await ctx.close();
 }
 
-// ===== 3) 경력기술서 =====
-{
-  const ctx = await browser.newContext({ viewport: { width: 1500, height: 1300 } }); const page = await newPage(ctx);
-  await login(page, base);
-  await page.evaluate(async () => {
-    const s = window.appState;
-    await s.addCareerRecord('experiences', { company_name: '대부도농장', department_position: '개발팀 / 책임', employment_type: '정규직', start_date: '2019-03-01', end_date: '2023-04-30', note: 'Python 으로 센서 데이터 분석 자동화\nPostgreSQL 스키마 설계 및 운영\n자바스크립트 대시보드 개발' });
-    await s.addCareerRecord('education', { school_name: '한국대학교', degree: '컴퓨터공학 학사', status: '졸업', graduation_date: '2018-02-20' });
-    await s.refreshAll();
-  });
-  await page.evaluate(() => window.navigate('/career')); await page.waitForSelector('.quick-tabs');
-  await page.click('.quick-tab[data-tab="statement"]'); await page.waitForSelector('button:has-text("+ 새 경력기술서")');
-  await page.click('button:has-text("+ 새 경력기술서")'); await page.waitForSelector('.cs-editor');
-  await page.fill('.cs-field:has-text("제목") input', '가나다㈜ 스마트팜 개발자'); await page.fill('.cs-field:has-text("지원 회사") input', '가나다㈜');
-  await page.click('button:has-text("경력에서 초안 만들기")'); await page.waitForTimeout(300);
-  const draft = await page.inputValue('.cs-ta >> nth=1');
-  expect('경력 기록으로 초안 생성', /■ 대부도농장/.test(draft) && /• Python/.test(draft), draft);
-  // 초안에서 일부 표현을 빼 "수정 전" 점수를 낮춘다
-  await page.fill('.cs-ta >> nth=1', '■ 대부도농장 (2019.03 ~ 2023.04)\n- 담당업무:\n  • 센서 수집 시스템 운영\n  • 자바스크립트 대시보드 개발');
-  await page.fill('.cs-ta >> nth=0', `[담당업무]\n- 스마트팜 센서 데이터 수집 및 대시보드 개발\n- JavaScript, Supabase 기반 웹 서비스 운영\n[자격요건]\n- 경력 3년 이상\n- 학사 이상\n- PostgreSQL 이해\n[우대사항]\n- Python 데이터 분석 경험`);
-  await page.waitForTimeout(600);
-  await page.click('button:has-text("지금을")'); await page.waitForTimeout(300);
-  const num = async (sel) => Number(((await page.textContent(sel)) || '').replace(/[^\d.]/g, ''));
-  const before = await num('.cs-score--cur .cs-score__num');
-  expect('현재 매칭도가 숫자로 표시', before > 0 && before < 100, String(before));
-  const bs = await page.textContent('.cs-scores .cs-score:first-child .cs-score__num'); expect('"수정 전" 점수가 기록됨', Math.abs(Number(bs) - before) < 0.11, `${bs} vs ${before}`);
-  expect('경력연수/학력 조건 판정 표시', /경력 3년 이상 요구/.test(await page.textContent('.cs-conds')) && /학력 학사 이상 요구 → 충족/.test(await page.textContent('.cs-conds')));
-  expect('근거 문장 추가 제안(Python)이 나옴', (await page.locator('.cs-sug--add:has-text("Python")').count()) >= 1);
-  await page.locator('.cs-sug--add:has-text("Python") button').first().click(); await page.waitForTimeout(500);
-  const after = await num('.cs-score--cur .cs-score__num');
-  expect('제안 적용 후 매칭도 상승', after > before, `${before} → ${after}`);
-  expect('변화량(▲)이 표시됨', /▲/.test(await page.textContent('.cs-delta')));
-  expect('"근거 없음" 제안에는 적용 버튼이 없음', (await page.locator('.cs-sug--gap button').count()) === 0);
-  await page.screenshot({ path: path.join(SHOTS, '03-statement.png'), fullPage: true });
-  await page.click('button:has-text("💾 저장")'); await page.waitForTimeout(700);
-  const saved = await page.evaluate(() => (window.appState.careerStatements || []).map((r) => ({ t: r.title, b: r.baseline_score && r.baseline_score.score, len: r.statement_text.length })));
-  expect('저장됨(수정 전 기준 포함)', saved.length === 1 && saved[0].t.includes('가나다') && typeof saved[0].b === 'number', JSON.stringify(saved));
-  await page.click('button:has-text("← 목록")'); await page.waitForSelector('.item-row');
-  expect('목록에 수정 전 → 현재 점수', /수정 전 [\d.]+ →/.test(await page.textContent('.item-row')));
-  await ctx.close();
-}
+// ===== 3) 경력기술서 — v7.39.0 에서 UI 를 개편해 v739-e2e.mjs 로 이전 =====
 
 // ===== 4) 차량: 주유량 0.01 · 점검 예측 근거 =====
 {
