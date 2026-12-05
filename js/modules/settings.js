@@ -123,6 +123,7 @@
         myProfileCard(),
         weatherCard(),
         tmdbCard(),
+        window.buildAiSettingsCard ? window.buildAiSettingsCard() : null, // v7.40.0 — AI 연결(Gemini)
         publicDataCard(),
         CONFIG.mode === 'supabase' ? supabaseKeepAliveCard() : supabaseLocalModePlaceholderCard(),
         customApiCard(),

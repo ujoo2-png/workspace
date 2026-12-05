@@ -105,6 +105,7 @@
       ui.selected = new Set([...ui.selected].filter((id) => rows.some((r) => r.id === id)));
       const selCount = ui.selected.size;
       listBox.append(helpBlock());
+      const lb = window.careerLoadBanner && window.careerLoadBanner(['career_documents']); if (lb) listBox.append(lb);
       listBox.append(el('div', { class: 'filter-bar', style: 'margin-bottom:8px' }, [
         el('input', {
           class: 'nm-input cd-search', style: 'max-width:240px', placeholder: '제목/양식 파일명 검색', value: ui.query,
@@ -113,6 +114,7 @@
         el('select', { class: 'nm-select cd-status-filter', 'aria-label': '상태 필터', onchange: (e) => { ui.status = e.target.value; drawList(); } },
           [['all', '상태: 전체'], ['draft', '임시저장'], ['saved', '저장완료']].map(([v, l]) => el('option', { value: v, selected: ui.status === v || undefined }, l))),
         el('span', { class: 'text-muted', style: 'font-size:12px' }, `${rows.length}건${rows.length !== all.length ? ` / 전체 ${all.length}건` : ''}`),
+        el('button', { class: 'nm-btn', style: 'margin-left:auto', onclick: () => window.openTrashModal('career_documents', '양식 문서', (r) => r.title || r.template_name) }, '🗑 삭제한 문서 복구'),
       ]));
       if (!all.length) {
         listBox.append(el('div', { class: 'empty-state' }, [

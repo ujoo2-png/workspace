@@ -180,3 +180,12 @@ body.cd-dragging { cursor: col-resize; user-select: none; }
 .cs-ver .cs-chip { margin-left: 4px; }
 .cs-diff { font-family: ui-monospace, monospace; font-size: 12px; max-height: 60vh; overflow: auto; }
 .cs-diff__l { white-space: pre-wrap; padding: 1px 6px; } .cs-diff__l.is-add { background: rgba(22,163,74,.15); } .cs-diff__l.is-del { background: rgba(220,38,38,.15); }
+
+/* ===== v7.40.0 AI 평가/다듬기 ===== */
+.cs-aicard { border: 1px solid rgba(37,99,235,.35); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; background: rgba(37,99,235,.05); }
+.cs-reqs { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 420px; overflow-y: auto; }
+.cs-req { padding: 6px 8px; border-radius: 8px; border-left: 4px solid rgba(120,120,120,.4); background: rgba(120,120,120,.06); font-size: 13px; }
+.cs-req.is-met { border-left-color: #16a34a; } .cs-req.is-partial { border-left-color: #d97706; } .cs-req.is-missing { border-left-color: #dc2626; }
+.cs-req__ev { font-size: 12px; font-style: italic; }
+.cs-req__sg { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12px; margin-top: 4px; }
+.cs-trash { margin-left: auto; }
