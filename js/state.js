@@ -41,6 +41,7 @@
     routines: { field: 'routines', opts: (uid) => ({ where: { user_id: uid }, orderBy: 'sort_order' }), cmp: (a, b) => (a.sort_order || 0) - (b.sort_order || 0) },
     routine_logs: { field: 'routineLogs', opts: (uid) => ({ where: { user_id: uid }, orderBy: 'log_date', ascending: false }), cmp: byStr('log_date', -1) },
     weekly_briefings: { field: 'weeklyBriefings', opts: (uid) => ({ where: { user_id: uid }, orderBy: 'week_start', ascending: false }), cmp: byStr('week_start', -1) },
+    career_statements: { field: 'careerStatements', opts: (uid) => ({ where: { user_id: uid }, orderBy: 'updated_at', ascending: false }), cmp: (a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')) },
     career_basic_info: {
       field: 'careerBasicRows', opts: (uid) => ({ where: { user_id: uid } }), cmp: null,
       derive: (st) => { st.careerBasic = st.careerBasicRows[0] || null; },
@@ -51,10 +52,10 @@
   const STAGE_NEW_COLS = ['parent_id', 'progress', 'is_milestone', 'depends_on', 'baseline_start', 'baseline_end', 'legacy_group', 'memo'];
   const BRIEFING_TOPIC_NEW_COLS = ['search_terms', 'priority_keywords', 'site_urls'];
   const CHALLENGE_NEW_COLS = ['freq_type', 'freq_days', 'freq_times'];
-  const MIGRATION_0025_HINT = '0025 마이그레이션(supabase/combined/all_migrations_0001_to_0033.sql)을 Supabase SQL Editor에서 실행해 주세요.';
-  const MIGRATION_0026_HINT = '0026 마이그레이션(supabase/combined/all_migrations_0001_to_0033.sql)을 Supabase SQL Editor에서 실행해 주세요.';
-  const MIGRATION_0024_HINT = '0024 마이그레이션(supabase/combined/all_migrations_0001_to_0033.sql)을 Supabase SQL Editor에서 실행해 주세요.';
-  const MIGRATION_0028_HINT = '0028 마이그레이션(supabase/combined/all_migrations_0001_to_0033.sql)을 Supabase SQL Editor에서 실행해 주세요.';
+  const MIGRATION_0025_HINT = '0025 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.';
+  const MIGRATION_0026_HINT = '0026 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.';
+  const MIGRATION_0024_HINT = '0024 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.';
+  const MIGRATION_0028_HINT = '0028 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.';
   // 첨부 목록용 메타 컬럼(본문 data 제외) + 본문 메모리 캐시 상한(LRU)
   const ATTACH_META_COLS = 'id,user_id,owner_table,owner_id,name,mime_type,size,created_at';
   const ATTACH_CACHE_MAX_CHARS = 60 * 1024 * 1024;
@@ -148,6 +149,7 @@
       for (const key of Object.keys(CAREER_TABLES)) this.career[key] = [];
       // v7.22.0: 양식 문서 목록 / 기본 인적사항(1행) — 0025 마이그레이션 전에는 빈 값
       this.careerDocuments = [];
+      this.careerStatements = [];
       this.careerBasicRows = [];
       this.careerBasic = null;
     }
@@ -191,6 +193,7 @@
         ddayRows,
         careerDocRows,
         careerBasicRows,
+        careerStatementRows,
         // v7.24.0: 증권(계좌/보유종목/체결). 0027 미실행(테이블 없음)이어도 빈 목록으로 폴백한다.
         brokerageAccounts,
         stockHoldings,
@@ -247,6 +250,7 @@
         // 0025 미실행(테이블 없음)이어도 빈 목록으로 폴백한다.
         this.store.list('career_documents', TABLE_STATE.career_documents.opts(uid)).catch(() => []),
         this.store.list('career_basic_info', TABLE_STATE.career_basic_info.opts(uid)).catch(() => []),
+        this.store.list('career_statements', TABLE_STATE.career_statements.opts(uid)).catch(() => []),
         this.store.list('brokerage_accounts', { where: { user_id: uid }, orderBy: 'created_at' }).catch(() => []),
         this.store.list('stock_holdings', { where: { user_id: uid }, orderBy: 'created_at' }).catch(() => []),
         this.store.list('stock_trades', { where: { user_id: uid }, orderBy: 'traded_at' }).catch(() => []),
@@ -299,6 +303,7 @@
       this.ddays = ddayRows;
       this._setRows('career_documents', careerDocRows);
       this._setRows('career_basic_info', careerBasicRows);
+      this._setRows('career_statements', careerStatementRows);
       this._setRows('stock_asset_snapshots', assetSnapshotRows);
       this._setRows('routines', routineRows);
       this._setRows('routine_logs', routineLogRows);
@@ -1616,7 +1621,7 @@
     // v7.34.0: 사용자 컬럼 값은 행의 extra(jsonb)에 들어간다. jsonb는 통째로 교체되므로 수정 때는 항상 "최신 행의 extra + 변경분"으로 병합해서 보낸다.
     _careerExtraError(e) {
       const msg = String((e && e.message) || e);
-      if (/extra/i.test(msg) && /(column|schema cache|PGRST204|42703)/i.test(msg)) return new Error('사용자 컬럼을 저장할 칸(extra)이 없습니다. 0033 마이그레이션(supabase/combined/all_migrations_0001_to_0033.sql)을 Supabase SQL Editor에서 실행해 주세요.');
+      if (/extra/i.test(msg) && /(column|schema cache|PGRST204|42703)/i.test(msg)) return new Error('사용자 컬럼을 저장할 칸(extra)이 없습니다. 0033 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.');
       return e;
     }
     async addCareerRecord(key, data) {
@@ -1677,6 +1682,23 @@
         if (existing && !existing._pending) return await this._optimisticUpdate('career_basic_info', existing.id, data, () => this.store.update('career_basic_info', existing.id, data));
         return (await this._optimisticCreate('career_basic_info', [{ ...data, user_id: this.user.id }]))[0];
       } catch (e) { throw this._careerDocError(e, '기본정보'); }
+    }
+    _careerStatementError(e) {
+      const msg = String(e?.message || e);
+      if (/career_statements/i.test(msg) && /(relation|schema cache|does not exist|find|42P01)/i.test(msg)) return new Error('경력기술서 테이블이 없습니다. 0034 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.');
+      return e;
+    }
+    async addCareerStatement(data) {
+      const maxOrder = (this.careerStatements || []).reduce((m, r) => Math.max(m, r.sort_order || 0), 0);
+      try { return (await this._optimisticCreate('career_statements', [{ baseline_score: {}, ...data, user_id: this.user.id, sort_order: maxOrder + 1 }]))[0]; }
+      catch (e) { throw this._careerStatementError(e); }
+    }
+    async updateCareerStatement(id, patch) {
+      try { return await this._optimisticUpdate('career_statements', id, patch, () => this.store.update('career_statements', id, patch)); }
+      catch (e) { throw this._careerStatementError(e); }
+    }
+    async deleteCareerStatements(ids) {
+      return this._optimisticRemove('career_statements', ids, () => Promise.all(ids.map((id) => this.store.softDelete('career_statements', id))));
     }
     async addCareerDocument(data) {
       const maxOrder = this.careerDocuments.reduce((m, r) => Math.max(m, r.sort_order || 0), 0);

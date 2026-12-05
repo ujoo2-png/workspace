@@ -64,6 +64,7 @@
     'workspace:diagram:profiles', // v7.32.0 — 다이어그램 설정 프로필 묶음
     'workspace:briefing:recentQueries', // v7.37.0 — 브리핑 최근 검색어(최대 10개) JSON
     'workspace:promo:server', // v7.37.0 — MoneyPrinterTurbo API/웹 주소(키는 동기화하지 않음)
+    'workspace:vehicle:intervals', // v7.38.0 — 차량별 점검 주기(km/개월) 사용자 설정
     'workspace:promo:history', // v7.37.0 — 만든 홍보 영상 기록(최근 20개)
     'workspace:feed:diag', // v7.36.0 — 피드/API 소스별 수집 이력(최근 20회) JSON
     'workspace:charts:prefs', // v7.21.0 — 차트별 보기 방식(막대/꺾은선/영역) 선택 JSON

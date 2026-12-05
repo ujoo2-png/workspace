@@ -43,12 +43,21 @@
   }
   function cacheSet(key, data) { set(CACHE_PREFIX + key, JSON.stringify({ savedAt: Date.now(), data })); }
 
-  const todayCompact = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const todayCompact = () => (window.FxLogic ? window.FxLogic.kstCompact(0) : new Date().toISOString().slice(0, 10).replace(/-/g, ''));
 
   // ── 환율 ──────────────────────────────────────────────────────────────────
   // 한국수출입은행 "환율정보" (공공데이터포털). searchdate=YYYYMMDD, data=AP01(매매기준율).
   // 응답: [{ result:1, cur_unit:'USD', cur_nm:'미국 달러', deal_bas_r:'1,350.5', ... }]
   async function fetchExchangeRatesPublic({ date } = {}) {
+    // v7.38.0: 날짜를 지정하지 않으면 오늘(KST)부터 최대 7일 전까지 직전 영업일로 거슬러 조회한다.
+    if (date || !window.FxLogic) return fetchExchangeRatesPublicOnce({ date });
+    for (let back = 0; back <= 7; back++) {
+      try { return await fetchExchangeRatesPublicOnce({ date: window.FxLogic.kstCompact(back) }); }
+      catch (e) { if (!e.noData) throw e; }
+    }
+    throw new Error('고시 대기 중입니다(최근 7일간 고시된 환율이 없습니다).');
+  }
+  async function fetchExchangeRatesPublicOnce({ date } = {}) {
     const key = window.getPublicDataKey && window.getPublicDataKey();
     if (!key) throw new Error('환율을 보려면 설정에서 공공데이터포털 API 키를 등록하고, "한국수출입은행 환율정보" 오픈API를 활용신청하세요.');
 
@@ -77,7 +86,7 @@
       const raw = String(it.deal_bas_r ?? it.dealBasR ?? '').replace(/,/g, '');
       return { unit: it.cur_unit, name: it.cur_nm, rate: Number(raw), date: date || todayCompact() };
     }).filter((r) => Number.isFinite(r.rate));
-    if (!rows.length) throw new Error('해당 날짜의 환율 고시가 없습니다(주말·공휴일일 수 있습니다). 다른 날짜로 시도하세요.');
+    if (!rows.length) { const e = new Error('해당 날짜의 환율 고시가 없습니다(주말·공휴일·오전 11시 이전일 수 있습니다).'); e.noData = true; throw e; }
     return rows;
   }
 
@@ -89,6 +98,10 @@
     const api = (window.listCustomApis ? window.listCustomApis() : []).find((a) => a.id === id);
     if (!api) throw new Error('선택한 커스텀 API를 찾지 못했습니다. 설정에서 다시 선택하세요.');
     const result = await window.fetchCustomApi(api, {});
+    if (result && result.kind === 'fx') {
+      if (!result.data.length) throw new Error('고시 대기 중입니다(주말·공휴일이거나 오전 11시 이전).');
+      return result.data.map((r) => ({ unit: r.unit, name: r.name, rate: r.rate, date: result.fxDate || todayCompact() }));
+    }
     const data = result && result.kind === 'json' ? result.data : null;
     if (!data) throw new Error('커스텀 API 응답이 JSON이 아닙니다.');
     const arr = extractFxArray(data);

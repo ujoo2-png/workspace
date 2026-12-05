@@ -169,5 +169,54 @@
     return { labels: bs.map((b) => b.label), values, hasAny: values.some((v) => v !== null) };
   }
 
-  window.VehicleLogic = { normPlate, findDuplicateGroups, pickPrimary, planMerge, RANGES, METRICS, seriesFor, aggregate, buckets };
+
+  // ---------- ③ 다음 점검일 예측 (v7.38.0) ----------
+  const dayDiff = (a, b) => Math.round((new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 86400000);
+  function addMonthsIso(s, n) { const d = new Date(`${s}T00:00:00`); const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); d.setDate(Math.min(day, last)); return iso(d); }
+  /** 같은 날 여러 값은 가장 큰 값 하나로, 날짜순 정렬한 주행거리 점. */
+  function cleanSeries(series) {
+    const by = new Map();
+    for (const p of series || []) { if (!p || !p.date || typeof p.odometer !== 'number') continue; if (!by.has(p.date) || by.get(p.date) < p.odometer) by.set(p.date, p.odometer); }
+    return [...by.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([date, odometer]) => ({ date, odometer }));
+  }
+  /** 일 평균(전체 기간): 첫 기록 → 마지막 기록. 근거 = 점 수·일수. */
+  function dailyKmAll(series) {
+    const s = cleanSeries(series); if (s.length < 2) return null;
+    const days = dayDiff(s[0].date, s[s.length - 1].date); const km = s[s.length - 1].odometer - s[0].odometer;
+    return days > 0 && km > 0 ? { perDay: km / days, days, km } : null;
+  }
+  /** 이동평균: 최근 windowDays(기본 90일) 안의 기록만으로. 창 안에 2점 미만이면 null(기록 부족). */
+  function dailyKmMoving(series, today, windowDays = 90) {
+    const s = cleanSeries(series).filter((p) => dayDiff(p.date, today) <= windowDays);
+    if (s.length < 2) return null;
+    const days = dayDiff(s[0].date, s[s.length - 1].date); const km = s[s.length - 1].odometer - s[0].odometer;
+    return days > 0 && km > 0 ? { perDay: km / days, days, km, windowDays } : null;
+  }
+  /**
+   * 한 정비 항목의 다음 시기 예측.
+   * @param last 마지막 정비 기록 {service_date, odometer, next_due_date, next_due_odometer}
+   * @param opts { intervalKm, intervalMonths, series, today }
+   * 목표 주행거리 = 기록에 적은 "다음 정비 예정 주행거리" > 마지막 주행거리 + 주기. 목표 날짜(기간) = 기록의 예정일 > 정비일 + 주기(개월).
+   * 날짜 = 마지막으로 확인된 주행거리 시점에서 남은 거리 ÷ 하루 평균 — 일평균/이동평균을 각각 계산해 근거로 같이 돌려준다.
+   */
+  function forecast(last, { intervalKm, intervalMonths, series, today }) {
+    if (!last) return null;
+    const s = cleanSeries(series); const tail = s[s.length - 1] || null;
+    const hasOdo = typeof last.odometer === 'number';
+    const targetOdo = typeof last.next_due_odometer === 'number' && last.next_due_odometer > (last.odometer || 0) ? last.next_due_odometer : (hasOdo && intervalKm ? last.odometer + intervalKm : null);
+    const timeDate = last.next_due_date || (last.service_date && intervalMonths ? addMonthsIso(last.service_date, intervalMonths) : null);
+    const all = dailyKmAll(s); const mov = dailyKmMoving(s, today);
+    const proj = (d) => { if (!d || targetOdo == null || !tail) return null; const rem = targetOdo - tail.odometer; const date = rem <= 0 ? tail.date : addDaysIso(tail.date, Math.ceil(rem / d.perDay)); return { perDay: d.perDay, date, remainingKm: rem }; };
+    const byAll = proj(all); const byMoving = proj(mov);
+    const dist = byMoving || byAll; // 이동평균이 있으면 우선(최근 운행 패턴 반영)
+    const cands = [];
+    if (dist) cands.push({ date: dist.date, basis: byMoving ? 'moving' : 'all' });
+    if (timeDate) cands.push({ date: timeDate, basis: 'time' });
+    cands.sort((a, b) => (a.date < b.date ? -1 : 1));
+    const pick = cands[0] || null;
+    const remainingKm = targetOdo != null && tail ? targetOdo - tail.odometer : null;
+    return { targetOdo, timeDate, byAll, byMoving, pick, remainingKm, currentOdo: tail ? tail.odometer : null, lastPointDate: tail ? tail.date : null, dDay: pick ? dayDiff(today, pick.date) : null };
+  }
+
+  window.VehicleLogic = { cleanSeries, dailyKmAll, dailyKmMoving, forecast, addMonthsIso, normPlate, findDuplicateGroups, pickPrimary, planMerge, RANGES, METRICS, seriesFor, aggregate, buckets };
 })();

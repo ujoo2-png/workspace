@@ -89,17 +89,7 @@
     return api.keyValue ? api.urlTemplate.replaceAll('{key}', encodeURIComponent(api.keyValue)) : api.urlTemplate;
   }
 
-  // 커스텀 API는 도메인이 제각각이라 CORS 여부를 미리 알 수 없다. 그래서 항상 같은 출처의
-  // 범용 프록시(/api/custom-proxy?url=...)를 먼저 시도하고, 프록시가 없는 환경(로컬 데모 등)
-  // 에서는 직접 호출로 폴백한다 — 오피넷/KOPIS에서 쓴 것과 같은 패턴을 범용화한 것이다.
-  async function fetchCustomApi(api, { force = false } = {}) {
-    if (!api.urlTemplate) { setCustomApiStatus(api.id, { ok: false, message: '요청 URL이 비어 있습니다.' }); throw new Error('요청 URL이 비어 있습니다.'); }
-    if (!force) {
-      const cached = cacheGet(api.id);
-      if (cached) return cached;
-    }
-    const targetUrl = resolveUrl(api);
-    if (!targetUrl) { setCustomApiStatus(api.id, { ok: false, message: '요청 URL이 비어 있습니다.' }); throw new Error('요청 URL이 비어 있습니다.'); }
+  async function requestText(api, targetUrl) {
 
     let text = null;
     let viaProxy = false;
@@ -129,6 +119,54 @@
         throw new Error(msg);
       }
     }
+    return { text, viaProxy };
+  }
+
+  // v7.38.0: 수출입은행 환율은 비영업일·오전 11시 이전엔 오늘 값이 없다. 등록 당시 날짜가 URL 에 박혀 있어도
+  // 항상 오늘(KST)부터 최대 7일 전까지 거슬러 조회하고, 그래도 없으면 마지막 정상값을 보여 준다.
+  const LASTGOOD_PREFIX = 'workspace:customApiLastGood:';
+  async function fetchEximFx(api, baseUrl) {
+    const F = window.FxLogic;
+    let lastMsg = '';
+    for (let back = 0; back <= 7; back++) {
+      const date = F.kstCompact(back);
+      let text;
+      try { ({ text } = await requestText(api, F.withEximParams(baseUrl, date))); }
+      catch (e) { lastMsg = e.message; break; }
+      let json = null;
+      try { json = JSON.parse(text); } catch { lastMsg = '환율 응답을 해석하지 못했습니다.'; break; }
+      const r = F.parseEximResponse(json);
+      if (r.status === 'ok') {
+        const result = { kind: 'fx', data: r.rows, fxDate: date, stale: false, fetchedAt: new Date().toISOString(), viaProxy: true };
+        cacheSet(api.id, result);
+        try { localStorage.setItem(LASTGOOD_PREFIX + api.id, JSON.stringify(result)); } catch {}
+        setCustomApiStatus(api.id, { ok: true, message: '' });
+        return result;
+      }
+      lastMsg = r.message;
+      if (r.status === 'error') break;
+    }
+    try {
+      const raw = localStorage.getItem(LASTGOOD_PREFIX + api.id);
+      if (raw) { const last = JSON.parse(raw); setCustomApiStatus(api.id, { ok: true, message: '최근 정상값 표시 중' }); return { ...last, stale: true }; }
+    } catch {}
+    setCustomApiStatus(api.id, { ok: false, message: lastMsg || '고시 대기 중' });
+    return { kind: 'fx', data: [], fxDate: null, stale: false, pending: true, message: lastMsg, fetchedAt: new Date().toISOString(), viaProxy: true };
+  }
+
+  // 커스텀 API는 도메인이 제각각이라 CORS 여부를 미리 알 수 없다. 그래서 항상 같은 출처의
+  // 범용 프록시(/api/custom-proxy?url=...)를 먼저 시도하고, 프록시가 없는 환경(로컬 데모 등)
+  // 에서는 직접 호출로 폴백한다 — 오피넷/KOPIS에서 쓴 것과 같은 패턴을 범용화한 것이다.
+  async function fetchCustomApi(api, { force = false } = {}) {
+    if (!api.urlTemplate) { setCustomApiStatus(api.id, { ok: false, message: '요청 URL이 비어 있습니다.' }); throw new Error('요청 URL이 비어 있습니다.'); }
+    if (!force) {
+      const cached = cacheGet(api.id);
+      if (cached) return cached;
+    }
+    const targetUrl = resolveUrl(api);
+    if (!targetUrl) { setCustomApiStatus(api.id, { ok: false, message: '요청 URL이 비어 있습니다.' }); throw new Error('요청 URL이 비어 있습니다.'); }
+    if (window.FxLogic && window.FxLogic.isEximUrl(targetUrl)) return fetchEximFx(api, targetUrl);
+    const { text, viaProxy } = await requestText(api, targetUrl);
 
     let parsed;
     let kind;

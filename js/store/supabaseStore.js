@@ -37,6 +37,7 @@
     'projects', 'schedules', 'programs', 'vehicles', 'playlist_items', 'knowledge_docs', 'devlogs',
     'career_education', 'career_certifications', 'career_trainings', 'career_memberships',
     'career_awards', 'career_experiences', 'career_photos',
+    'career_statements', // v7.38.0 (0034) — 경력기술서
     'career_documents', // v7.22.0 (0025) — career_basic_info는 사용자당 1행이라 deleted_at 없음
     'health_medications', // v7.19.0 (0023) — health_med_logs는 챌린지 체크인처럼 hard delete라 deleted_at 없음
     // v7.24.0 (0027): 증권 — 계좌/보유종목은 기록 보존을 위해 소프트 삭제. stock_trades는 hard delete.
