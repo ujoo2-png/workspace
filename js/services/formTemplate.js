@@ -52,7 +52,7 @@
     ['name', '성명(한글)', 'text'], ['name_en', '영문 이름', 'text'], ['name_hanja', '한자 이름', 'text'], ['birth_date', '생년월일', 'date'],
     ['gender', '성별', 'text'], ['phone', '연락처', 'text'], ['email', '이메일', 'text'], ['address', '주소', 'text'], ['military', '병역', 'text'], ['nationality', '국적', 'text'],
   ];
-  const SUMMARY_FIELDS = [['total_experience', '총 경력(겹침 제외)', 'text'], ['today', '작성일(오늘)', 'date'], ['narrative', '경력기술서(자동 문안)', 'text']];
+  const SUMMARY_FIELDS = [['total_experience', '총 경력(겹침 제외)', 'text'], ['today', '작성일(오늘)', 'date'], ['narrative', '경력기술서(자동 문안)', 'text'], ['statement', '경력기술서(작성본)', 'text']];
 
   // ------------------------------------------------------------------
   // 2) 라벨 사전(동의어) — 키는 normKey()로 정규화한 문자열
@@ -71,6 +71,7 @@
     'summary.total_experience': ['총경력', '경력합계', '총경력기간', '총근무기간', '경력총기간', '총경력년수', '총근속기간', '경력총계'],
     'summary.today': ['작성일', '작성일자', '작성일시', '기준일', '제출일', '작성년월일', '작성날짜', 'dateofwriting'],
     'summary.narrative': ['경력기술서', '경력요약', '경력기술', '주요경력', '경력사항요약', '업무경력요약'],
+    'summary.statement': ['경력기술서작성본', '경력기술서본문', '자기소개및경력기술', '경력기술내용'],
     photo: ['사진', '증명사진', '사진부착', '사진부착란', '사진란', '사진3x4', '사진3×4', '사진3*4', 'photo', 'picture', '여권사진', '반명함판사진'],
     // 카테고리 명시 열(반복 표 열 + 단독 라벨 모두에 쓰임)
     'education.school_name': ['학교명', '학교', '학교이름', '출신학교', '최종학교', '최종학교명', '졸업학교', '학교명소재지', '학교소재지'],
@@ -787,7 +788,7 @@
   // 6) 데이터셋/값 계산
   // ------------------------------------------------------------------
   /** career: appState.career 모양 { education:[...], ... }, basic: career_basic_info 행(또는 null), profile: profiles 행(선택) */
-  function buildDataset({ career = {}, basic = null, profile = null, todayIso, order = 'asc' } = {}) {
+  function buildDataset({ career = {}, basic = null, profile = null, todayIso, order = 'asc', statementText = '' } = {}) {
     const b = {};
     for (const [k] of BASIC_FIELDS) b[k] = basic && basic[k] ? String(basic[k]) : '';
     if (!b.birth_date && profile && profile.birth_date) b.birth_date = String(profile.birth_date);
@@ -802,7 +803,7 @@
     }
     const photos = (career.photos || []).filter((r) => !r.deleted_at);
     const totalExp = CL.totalExperience(career.experiences || [], todayIso);
-    return { basic: b, lists, latest, photos, todayIso, totalExp };
+    return { basic: b, lists, latest, photos, todayIso, totalExp, statementText };
   }
 
   function fieldKind(cat, f) { const d = fieldDef(cat, f); return d ? d[2] : 'text'; }
@@ -838,6 +839,7 @@
     if (p[0] === 'summary') {
       if (p[1] === 'today') return CL.formatDate(ds.todayIso, fmt);
       if (p[1] === 'total_experience') return ds.totalExp.count ? ds.totalExp.text : '';
+      if (p[1] === 'statement') return ds.statementText || '';
       if (p[1] === 'narrative') return CL.careerNarrative(ds.lists.experiences, { order: 'asc', fmt: 'YYYY.MM', todayIso: ds.todayIso });
       return '';
     }

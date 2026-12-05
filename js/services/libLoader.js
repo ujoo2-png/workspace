@@ -42,5 +42,7 @@
     return coreP;
   }
   window.loadFormCore = loadFormCore;
+  // v7.39.0: 경력기술서 docx 생성에는 JSZip(약 0.1MB)만 필요하므로 ExcelJS 없이 따로 불러온다.
+  window.loadJsZip = () => (window.JSZip ? Promise.resolve() : loadScript('js/vendor/jszip.min.js'));
   window.loadFormTools = loadFormTools;
 })();

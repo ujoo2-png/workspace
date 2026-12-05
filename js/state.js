@@ -42,6 +42,7 @@
     routine_logs: { field: 'routineLogs', opts: (uid) => ({ where: { user_id: uid }, orderBy: 'log_date', ascending: false }), cmp: byStr('log_date', -1) },
     weekly_briefings: { field: 'weeklyBriefings', opts: (uid) => ({ where: { user_id: uid }, orderBy: 'week_start', ascending: false }), cmp: byStr('week_start', -1) },
     career_statements: { field: 'careerStatements', opts: (uid) => ({ where: { user_id: uid }, orderBy: 'updated_at', ascending: false }), cmp: (a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')) },
+    career_statement_versions: { field: 'careerStatementVersions', opts: (uid) => ({ where: { user_id: uid }, orderBy: 'created_at', ascending: false }), cmp: (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')) },
     career_basic_info: {
       field: 'careerBasicRows', opts: (uid) => ({ where: { user_id: uid } }), cmp: null,
       derive: (st) => { st.careerBasic = st.careerBasicRows[0] || null; },
@@ -52,10 +53,10 @@
   const STAGE_NEW_COLS = ['parent_id', 'progress', 'is_milestone', 'depends_on', 'baseline_start', 'baseline_end', 'legacy_group', 'memo'];
   const BRIEFING_TOPIC_NEW_COLS = ['search_terms', 'priority_keywords', 'site_urls'];
   const CHALLENGE_NEW_COLS = ['freq_type', 'freq_days', 'freq_times'];
-  const MIGRATION_0025_HINT = '0025 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.';
-  const MIGRATION_0026_HINT = '0026 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.';
-  const MIGRATION_0024_HINT = '0024 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.';
-  const MIGRATION_0028_HINT = '0028 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.';
+  const MIGRATION_0025_HINT = '0025 마이그레이션(supabase/combined/all_migrations_0001_to_0035.sql)을 Supabase SQL Editor에서 실행해 주세요.';
+  const MIGRATION_0026_HINT = '0026 마이그레이션(supabase/combined/all_migrations_0001_to_0035.sql)을 Supabase SQL Editor에서 실행해 주세요.';
+  const MIGRATION_0024_HINT = '0024 마이그레이션(supabase/combined/all_migrations_0001_to_0035.sql)을 Supabase SQL Editor에서 실행해 주세요.';
+  const MIGRATION_0028_HINT = '0028 마이그레이션(supabase/combined/all_migrations_0001_to_0035.sql)을 Supabase SQL Editor에서 실행해 주세요.';
   // 첨부 목록용 메타 컬럼(본문 data 제외) + 본문 메모리 캐시 상한(LRU)
   const ATTACH_META_COLS = 'id,user_id,owner_table,owner_id,name,mime_type,size,created_at';
   const ATTACH_CACHE_MAX_CHARS = 60 * 1024 * 1024;
@@ -150,6 +151,7 @@
       // v7.22.0: 양식 문서 목록 / 기본 인적사항(1행) — 0025 마이그레이션 전에는 빈 값
       this.careerDocuments = [];
       this.careerStatements = [];
+      this.careerStatementVersions = [];
       this.careerBasicRows = [];
       this.careerBasic = null;
     }
@@ -194,6 +196,7 @@
         careerDocRows,
         careerBasicRows,
         careerStatementRows,
+        careerStatementVersionRows,
         // v7.24.0: 증권(계좌/보유종목/체결). 0027 미실행(테이블 없음)이어도 빈 목록으로 폴백한다.
         brokerageAccounts,
         stockHoldings,
@@ -251,6 +254,7 @@
         this.store.list('career_documents', TABLE_STATE.career_documents.opts(uid)).catch(() => []),
         this.store.list('career_basic_info', TABLE_STATE.career_basic_info.opts(uid)).catch(() => []),
         this.store.list('career_statements', TABLE_STATE.career_statements.opts(uid)).catch(() => []),
+        this.store.list('career_statement_versions', TABLE_STATE.career_statement_versions.opts(uid)).catch(() => []),
         this.store.list('brokerage_accounts', { where: { user_id: uid }, orderBy: 'created_at' }).catch(() => []),
         this.store.list('stock_holdings', { where: { user_id: uid }, orderBy: 'created_at' }).catch(() => []),
         this.store.list('stock_trades', { where: { user_id: uid }, orderBy: 'traded_at' }).catch(() => []),
@@ -304,6 +308,7 @@
       this._setRows('career_documents', careerDocRows);
       this._setRows('career_basic_info', careerBasicRows);
       this._setRows('career_statements', careerStatementRows);
+      this._setRows('career_statement_versions', careerStatementVersionRows);
       this._setRows('stock_asset_snapshots', assetSnapshotRows);
       this._setRows('routines', routineRows);
       this._setRows('routine_logs', routineLogRows);
@@ -1621,7 +1626,7 @@
     // v7.34.0: 사용자 컬럼 값은 행의 extra(jsonb)에 들어간다. jsonb는 통째로 교체되므로 수정 때는 항상 "최신 행의 extra + 변경분"으로 병합해서 보낸다.
     _careerExtraError(e) {
       const msg = String((e && e.message) || e);
-      if (/extra/i.test(msg) && /(column|schema cache|PGRST204|42703)/i.test(msg)) return new Error('사용자 컬럼을 저장할 칸(extra)이 없습니다. 0033 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.');
+      if (/extra/i.test(msg) && /(column|schema cache|PGRST204|42703)/i.test(msg)) return new Error('사용자 컬럼을 저장할 칸(extra)이 없습니다. 0033 마이그레이션(supabase/combined/all_migrations_0001_to_0035.sql)을 Supabase SQL Editor에서 실행해 주세요.');
       return e;
     }
     async addCareerRecord(key, data) {
@@ -1685,7 +1690,7 @@
     }
     _careerStatementError(e) {
       const msg = String(e?.message || e);
-      if (/career_statements/i.test(msg) && /(relation|schema cache|does not exist|find|42P01)/i.test(msg)) return new Error('경력기술서 테이블이 없습니다. 0034 마이그레이션(supabase/combined/all_migrations_0001_to_0034.sql)을 Supabase SQL Editor에서 실행해 주세요.');
+      if (/career_statements/i.test(msg) && /(relation|schema cache|does not exist|find|42P01)/i.test(msg)) return new Error('경력기술서 테이블이 없습니다. 0034·0035 마이그레이션(supabase/combined/all_migrations_0001_to_0035.sql)을 Supabase SQL Editor에서 실행해 주세요.');
       return e;
     }
     async addCareerStatement(data) {
@@ -1696,6 +1701,23 @@
     async updateCareerStatement(id, patch) {
       try { return await this._optimisticUpdate('career_statements', id, patch, () => this.store.update('career_statements', id, patch)); }
       catch (e) { throw this._careerStatementError(e); }
+    }
+    /** 저장 = 새 버전(불변 스냅샷) 1건 + 문서 요약 갱신. 번호는 삭제된 버전까지 포함해 이어서 매긴다. */
+    async saveCareerStatementVersion(statementId, { body, note = '', matchScore = {}, patch = {} }) {
+      const all = (this.careerStatementVersions || []).filter((v) => v.statement_id === statementId);
+      const no = all.reduce((m, v) => Math.max(m, v.version_no || 0), 0) + 1;
+      try {
+        const [row] = await this._optimisticCreate('career_statement_versions', [{ statement_id: statementId, version_no: no, body, note: note || null, match_score: matchScore, user_id: this.user.id }]);
+        await this.updateCareerStatement(statementId, { ...patch, statement_text: body, latest_version_no: no, draft_text: null, draft_at: null });
+        return row;
+      } catch (e) { throw this._careerStatementError(e); }
+    }
+    /** 버전 삭제(표시) / 복원 — 기록은 남기고 deleted_at 만 바꾼다. */
+    async setCareerStatementVersionsDeleted(ids, deleted) {
+      const ts = deleted ? new Date().toISOString() : null;
+      try {
+        await Promise.all(ids.map((id) => this._optimisticUpdate('career_statement_versions', id, { deleted_at: ts }, () => this.store.update('career_statement_versions', id, { deleted_at: ts }))));
+      } catch (e) { throw this._careerStatementError(e); }
     }
     async deleteCareerStatements(ids) {
       return this._optimisticRemove('career_statements', ids, () => Promise.all(ids.map((id) => this.store.softDelete('career_statements', id))));
