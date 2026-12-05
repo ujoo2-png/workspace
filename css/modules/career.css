@@ -141,3 +141,42 @@ body.cd-dragging { cursor: col-resize; user-select: none; }
 .cs-sug { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 12px; padding: 8px; border-radius: 8px; background: rgba(120,120,120,.08); }
 .cs-sug__tag { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: rgba(37,99,235,.15); }
 .cs-sug--gap .cs-sug__tag { background: rgba(220,38,38,.15); } .cs-sug--reword .cs-sug__tag { background: rgba(217,119,6,.18); }
+
+/* ===== v7.39.0 경력기술서: 지원 현황 목록 · 편집기 · 버전 ===== */
+.cs-seg { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.cs-toolbar, .cs-bulk { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.cs-inline { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.cs-warn { color: #b45309; font-weight: 700; font-size: 13px; }
+.cs-tablewrap { overflow-x: auto; }
+.cs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cs-table th, .cs-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid rgba(120,120,120,.2); white-space: nowrap; }
+.cs-th { cursor: pointer; user-select: none; } .cs-th.is-sort { color: #2563eb; }
+.cs-row { cursor: pointer; } .cs-row:hover { background: rgba(120,120,120,.08); }
+.cs-co { font-weight: 700; }
+.cs-dday { display: inline-block; padding: 1px 8px; border-radius: 999px; font-weight: 800; font-size: 12px; background: rgba(120,120,120,.15); }
+.cs-dday.dl--urgent, .cs-dday.dl--today, .cs-dday.dl--overdue { background: #dc2626; color: #fff; }
+.cs-dday.dl--soon { background: #f59e0b; color: #fff; }
+.cs-dday.dl--done { opacity: .6; }
+.cs-row.dl--urgent, .cs-row.dl--today { box-shadow: inset 4px 0 0 #dc2626; }
+.cs-row.dl--soon { box-shadow: inset 4px 0 0 #f59e0b; }
+.cs-row.dl--overdue { box-shadow: inset 4px 0 0 #7f1d1d; opacity: .85; }
+.cs-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.cs-h1 { font-size: 16px; }
+.cs-draftstate { font-size: 12px; color: var(--text-muted, #6b7280); } .cs-draftstate.is-dirty { color: #b45309; font-weight: 700; }
+.cs-banner { padding: 8px 12px; border-radius: 8px; background: rgba(37,99,235,.1); font-size: 13px; margin: 8px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cs-banner--warn { background: rgba(245,158,11,.15); }
+.cs-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.cs-grid1 { margin-bottom: 10px; }
+@media (max-width: 800px) { .cs-grid4 { grid-template-columns: 1fr 1fr; } }
+.cs-ta--main { min-height: 320px; }
+.cs-ai { margin-top: 14px; padding: 8px 10px; border: 1px dashed rgba(120,120,120,.4); border-radius: 10px; }
+.cs-ai summary { cursor: pointer; font-weight: 700; }
+.cs-vers { border: 1px solid rgba(120,120,120,.25); border-radius: 12px; padding: 10px 12px; }
+.cs-verlist { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; }
+.cs-ver { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: rgba(120,120,120,.06); }
+.cs-ver.is-deleted { opacity: .55; text-decoration: line-through; }
+.cs-ver__main { flex: 1; min-width: 0; }
+.cs-ver__btns { display: flex; gap: 4px; flex-wrap: wrap; }
+.cs-ver .cs-chip { margin-left: 4px; }
+.cs-diff { font-family: ui-monospace, monospace; font-size: 12px; max-height: 60vh; overflow: auto; }
+.cs-diff__l { white-space: pre-wrap; padding: 1px 6px; } .cs-diff__l.is-add { background: rgba(22,163,74,.15); } .cs-diff__l.is-del { background: rgba(220,38,38,.15); }

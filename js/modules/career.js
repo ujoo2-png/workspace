@@ -176,6 +176,7 @@
     root.append(container);
 
     let activeCat = CATEGORIES[0].key;
+    window.__careerGoTab = (k) => { activeCat = k; draw(); }; // v7.39.0: 경력기술서 → 양식 문서 이동
     // 카테고리별 검색어/정렬/선택 상태를 독립적으로 유지한다(탭을 옮겨도 서로 영향 없음).
     const ui = {};
     for (const c of CATEGORIES) ui[c.key] = { query: '', sort: { key: 'sort_order', dir: 'asc' }, selected: new Set() };
@@ -799,7 +800,7 @@
 
     draw();
     // 양식 문서 탭이 열려 있으면 그 화면이 스스로 갱신한다(자동 저장 때마다 입력 중인 칸의 포커스를 잃지 않게).
-    const onChange = () => { if (activeCat === 'docs' && docsState === 'ready') return; draw(); };
+    const onChange = () => { if (activeCat === 'docs' && docsState === 'ready') return; if (activeCat === 'statement' && window.__csEditing && window.__csEditing()) return; draw(); };
     appState.addEventListener('change', onChange);
     return () => {
       appState.removeEventListener('change', onChange);

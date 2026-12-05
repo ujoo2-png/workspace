@@ -1,16 +1,32 @@
-// 이력/경력 › 📝 경력기술서 (v7.38.0)
-//  · 내 경력 기록으로 회사별 경력기술서 초안을 만들고, 지원할 회사의 채용 공고를 붙여넣으면
-//    자격요건·담당업무·우대사항·경력연수·학력을 기준으로 "매칭도(0~100)"를 계산한다.
-//  · 기술서를 고칠 때마다 매칭도가 즉시 다시 계산되고, "수정 전 → 현재"의 변화를 숫자로 보여 준다.
-//  · 모든 분석은 브라우저 안에서만 한다(공고·경력 내용을 외부로 보내지 않는다). 규칙 기반이라 의미 이해는 하지 못한다 — 화면에 한계를 명시한다.
+// 이력/경력 › 📝 경력기술서 (v7.39.0)
+//  · 📌 기준 경력기술서(내 경력 탭 기록이 원천) 1개 + 📋 지원 건(회사별) 여러 개를 동시에 관리한다.
+//  · 저장할 때마다 불변 버전(V1, V2 …)이 쌓이고, 최초/최신 버전을 목록에서 바로 보며, 버전은 불러와 고치거나(=새 버전) 삭제(복원 가능)한다.
+//  · 임시저장은 버전이 아니라 문서의 "작성 중 한 칸"(덮어쓰기). 입력 후 1.5초 뒤 자동 임시저장.
+//  · 채용 공고를 붙여넣으면 기준본 대비 매칭도를 계산하고 보완 문구를 제안한다(브라우저 안 규칙 계산, 외부 전송 없음).
+//  · AI 다듬기: 프롬프트를 만들어 주면 Claude(구독)에 붙여넣고, 답을 다시 붙여넣어 반영한다(개인정보를 앱이 외부로 보내지 않는다).
+//  · 출력: 현재 작성본/선택 버전 → .docx, 지정 양식(양식 문서 탭)으로 보내 항목별로 채우기.
 (function () {
-  const { appState, el, toast, confirmDialog, todayISO } = window;
-  const SL = window.StatementLogic;
-  const CL = window.CareerLogic;
+  const { appState, el, toast, confirmDialog, openModal, todayISO } = window;
+  const SL = window.StatementLogic; const SV = window.StatementVersions; const CL = window.CareerLogic;
 
-  // 편집 세션(탭을 오가거나 저장 후 다시 그려져도 입력이 사라지지 않게 모듈에 보관)
-  let sel = null; // null=목록, 'new' 또는 문서 id
-  let ed = null;  // { id, title, company, position, jd, text, original, baseline, dirty }
+  let view = 'list';        // 'list' | 'editor'
+  let tabSel = 'apps';      // 'apps' | 'base'
+  let sortKey = 'deadline'; let sortDir = 'asc';
+  const listSel = new Set(); // 지원 현황 선택
+  const verSel = new Set();  // 버전 선택
+  let showDeleted = false;
+  let ed = null;
+  let host = null;
+  let autoTimer = null;
+
+  const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('sv-SE') : '-');
+  const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString('sv-SE').slice(0, 16) : '-');
+  const stmts = () => (appState.careerStatements || []).filter((r) => !r.deleted_at);
+  const versionsOf = (id) => (appState.careerStatementVersions || []).filter((v) => v.statement_id === id);
+  const baseStmt = () => stmts().filter((r) => r.kind === 'base').sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0] || null;
+  const baseLatest = () => { const b = baseStmt(); return b ? SV.firstLatest(versionsOf(b.id)).latest : null; };
+  const isEditing = () => view === 'editor';
+  window.__csEditing = isEditing;
 
   function evidence() {
     const c = appState.career || {};
@@ -24,160 +40,367 @@
     (c.memberships || []).forEach((r) => push(`단체 · ${r.org_name}`, r.org_name, r.role, r.note));
     return lines;
   }
-  function eduMax() {
-    return Math.max(0, ...((appState.career && appState.career.education) || []).filter((r) => !/재학|휴학|중퇴/.test(r.status || '')).map((r) => SL.eduRank(`${r.degree || ''} ${r.school_name || ''}`)));
-  }
-  function months() { return CL.totalExperience(((appState.career && appState.career.experiences) || []), todayISO()).months; }
+  const eduMax = () => Math.max(0, ...((appState.career && appState.career.education) || []).filter((r) => !/재학|휴학|중퇴/.test(r.status || '')).map((r) => SL.eduRank(`${r.degree || ''} ${r.school_name || ''}`)));
+  const months = () => CL.totalExperience(((appState.career && appState.career.experiences) || []), todayISO()).months;
+  const careerRows = () => { const c = appState.career || {}; return [].concat(c.experiences || [], c.education || [], c.certifications || [], c.trainings || [], c.awards || [], c.memberships || []); };
+  const fmt1 = (n) => (n == null ? '-' : Number(n).toFixed(1));
+  const tone = (n) => (n >= 75 ? 'good' : n >= 50 ? 'mid' : 'low');
+  const scoreOf = (jdText, text) => SL.scoreMatch(SL.analyzeJd(jdText), { statementText: text, evidenceText: evidence().map((e) => e.text).join('\n'), months: months(), eduMax: eduMax() });
+
   function compute() {
     const jd = SL.analyzeJd(ed.jd);
     const ev = evidence();
-    const res = SL.scoreMatch(jd, { statementText: ed.text, evidenceText: ev.map((e) => e.text).join('\n'), months: months(), eduMax: eduMax() });
-    return { jd, res, ev, sug: SL.suggest(res, { evidenceLines: ev, statementText: ed.text }) };
-  }
-  const fmt = (n) => (n == null ? '-' : `${Number(n).toFixed(1)}`);
-  const tone = (n) => (n >= 75 ? 'good' : n >= 50 ? 'mid' : 'low');
-
-  function toList() { sel = null; ed = null; window.__careerStatementRedraw && window.__careerStatementRedraw(); }
-
-  function openDoc(id) {
-    if (id === 'new') ed = { id: null, title: '', company: '', position: '', jd: '', text: '', original: '', baseline: null, dirty: false };
-    else {
-      const r = (appState.careerStatements || []).find((x) => x.id === id);
-      if (!r) return;
-      const b = r.baseline_score && typeof r.baseline_score.score === 'number' ? r.baseline_score : null;
-      ed = { id: r.id, title: r.title || '', company: r.company_name || '', position: r.position_title || '', jd: r.jd_text || '', text: r.statement_text || '', original: r.original_text || '', baseline: b, dirty: false };
-    }
-    sel = id; window.__careerStatementRedraw && window.__careerStatementRedraw();
+    const base = { evidenceText: ev.map((e) => e.text).join('\n'), months: months(), eduMax: eduMax() };
+    const res = SL.scoreMatch(jd, { statementText: ed.text, ...base });
+    const bl = ed.kind === 'application' ? baseLatest() : null;
+    const baseRes = bl && ed.jd.trim() ? SL.scoreMatch(jd, { statementText: bl.body, ...base }) : null;
+    return { jd, res, ev, sug: SL.suggest(res, { evidenceLines: ev, statementText: ed.text }), baseRes };
   }
 
-  async function save(host) {
-    if (!ed.title.trim()) { toast('제목(예: 가나다㈜ 백엔드 지원)을 입력해 주세요.', 'error'); return; }
-    const { res } = compute();
-    // 수정 전 기준이 아직 없으면 지금 상태를 기준으로 기록한다(첫 저장).
-    if (!ed.baseline && ed.jd.trim() && ed.text.trim()) { ed.baseline = { score: res.score, potential: res.potential, at: new Date().toISOString() }; ed.original = ed.text; }
-    const payload = { title: ed.title.trim(), company_name: ed.company.trim() || null, position_title: ed.position.trim() || null, jd_text: ed.jd, statement_text: ed.text, original_text: ed.original || '', baseline_score: ed.baseline || {} };
+  // ---------------- 저장 ----------------
+  const metaPatch = () => ({
+    title: ed.kind === 'base' ? '기준 경력기술서' : (`${ed.company} ${ed.position}`.trim() || '새 지원 건'),
+    company_name: ed.company.trim() || null, position_title: ed.position.trim() || null, deadline: ed.deadline || null,
+    status: ed.status, job_url: ed.jobUrl.trim() || null, jd_text: ed.jd, kind: ed.kind, source_note: ed.sourceNote || null,
+  });
+  async function ensureRow() {
+    if (ed.id) return ed.id;
+    const row = await appState.addCareerStatement({ ...metaPatch(), statement_text: '', original_text: '', draft_text: ed.text, draft_at: new Date().toISOString(), latest_version_no: 0 });
+    ed.id = row.id; return ed.id;
+  }
+  async function saveDraft(manual) {
+    if (!ed) return;
+    clearTimeout(autoTimer);
+    if (!ed.id && !ed.company.trim() && !ed.text.trim() && !ed.jd.trim()) { if (manual) toast('내용을 입력한 뒤 임시저장해 주세요.', 'error'); return; }
     try {
-      if (ed.id) await appState.updateCareerStatement(ed.id, payload);
-      else { const row = await appState.addCareerStatement(payload); ed.id = row.id; sel = row.id; }
-      ed.dirty = false; toast('경력기술서를 저장했어요.', 'success'); draw(host);
+      const id = await ensureRow();
+      await appState.updateCareerStatement(id, { ...metaPatch(), draft_text: ed.text, draft_at: new Date().toISOString() });
+      ed.dirty = false; ed.draftAt = new Date().toISOString(); refreshHeader();
+      if (manual) toast('임시저장했어요. (버전은 "저장"을 눌러야 쌓입니다)', 'success');
+    } catch (e) { toast(e.message || '임시저장하지 못했습니다.', 'error'); }
+  }
+  async function saveVersion() {
+    if (!ed.text.trim()) { toast('경력기술서 내용을 입력해 주세요.', 'error'); return; }
+    if (ed.kind === 'application' && !ed.company.trim()) { toast('지원 회사명을 입력해 주세요.', 'error'); return; }
+    clearTimeout(autoTimer);
+    const latest = ed.id ? SV.firstLatest(versionsOf(ed.id)).latest : null;
+    if (latest && latest.body === ed.text) { await saveDraft(false); toast('기술서 본문이 최신 버전과 같아 새 버전은 만들지 않고, 지원 정보만 저장했어요.', 'info'); return; }
+    try {
+      const id = await ensureRow();
+      const { res } = compute();
+      const row = await appState.saveCareerStatementVersion(id, { body: ed.text, note: ed.note.trim(), matchScore: { score: res.score, potential: res.potential, at: new Date().toISOString() }, patch: metaPatch() });
+      ed.dirty = false; ed.note = ''; ed.loadedFrom = null; ed.draftAt = null;
+      toast(`V${row.version_no} 로 저장했어요.`, 'success'); redrawEditor();
     } catch (e) { toast(e.message || '저장하지 못했습니다.', 'error'); }
   }
+  function scheduleAuto() { clearTimeout(autoTimer); autoTimer = setTimeout(() => { if (ed && ed.dirty && (ed.id || ed.company.trim() || ed.text.trim() || ed.jd.trim())) saveDraft(false); }, 1500); }
 
-  function chip(it) {
-    const cls = it.hit >= 1 ? 'is-hit' : it.hit > 0 ? 'is-syn' : it.potential > 0 ? 'is-evi' : 'is-miss';
-    const tip = it.hit >= 1 ? '기술서에 있음' : it.hit > 0 ? `표현 다름: 기술서의 "${it.statement.found}"` : it.potential > 0 ? '경력 기록엔 있으나 기술서엔 없음' : '근거 없음';
-    return el('span', { class: `cs-chip ${cls}`, title: `${SL.SECTION_LABEL[it.section]} · ${tip}` }, it.term);
+  // ---------------- 열기 ----------------
+  function blank(kind) {
+    return { id: null, kind, company: '', position: '', deadline: '', status: 'writing', jobUrl: '', jd: '', text: '', note: '', dirty: false, draftAt: null, sourceNote: '', loadedFrom: null, fromDraft: false };
+  }
+  function openNew(kind) {
+    ed = blank(kind);
+    if (kind === 'base') { ed.text = SL.buildDraft(appState.career.experiences, { CL, todayIso: todayISO() }); ed.sourceNote = '내 경력 탭 기록으로 만든 초안'; }
+    else { const bl = baseLatest(); if (bl) { ed.text = bl.body; ed.sourceNote = `기준본 V${bl.version_no}에서 시작`; } }
+    ed.dirty = !!ed.text; view = 'editor'; verSel.clear(); showDeleted = false; draw();
+  }
+  function openExisting(id) {
+    const r = stmts().find((x) => x.id === id); if (!r) return;
+    const { latest } = SV.firstLatest(versionsOf(id));
+    const useDraft = r.draft_text && (!latest || r.draft_text !== latest.body);
+    ed = { id: r.id, kind: r.kind || 'application', company: r.company_name || '', position: r.position_title || '', deadline: r.deadline || '', status: r.status || 'writing', jobUrl: r.job_url || '', jd: r.jd_text || '', text: useDraft ? r.draft_text : (latest ? latest.body : (r.statement_text || '')), note: '', dirty: false, draftAt: useDraft ? r.draft_at : null, sourceNote: r.source_note || '', loadedFrom: null, fromDraft: !!useDraft };
+    view = 'editor'; verSel.clear(); showDeleted = false; draw();
+  }
+  function backToList() {
+    if (ed && ed.dirty && !confirmDialog('저장하지 않은 변경이 있습니다. 임시저장하고 목록으로 갈까요? (취소하면 계속 편집)')) return;
+    const go = () => { clearTimeout(autoTimer); ed = null; view = 'list'; draw(); };
+    if (ed && ed.dirty) saveDraft(false).then(go); else go();
+  }
+
+  // ---------------- docx / 지정 양식 ----------------
+  async function exportDocx(text, versionNo) {
+    if (!String(text || '').trim()) { toast('내보낼 내용이 없습니다.', 'error'); return; }
+    try {
+      await window.loadJsZip();
+      const title = ed.kind === 'base' ? '경력기술서' : `${ed.company} ${ed.position} 경력기술서`.replace(/\s+/g, ' ').trim();
+      const blob = await SV.buildDocx(window.JSZip, title, text);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = SV.docxFileName(ed.company, ed.position, versionNo, todayISO()); a.style.display = 'none'; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 2000);
+      toast('docx 파일을 내려받았어요.', 'success');
+    } catch (e) { toast(e.message || 'docx를 만들지 못했습니다.', 'error'); }
+  }
+  function sendToForm() {
+    if (!ed.text.trim()) { toast('경력기술서 내용을 먼저 작성해 주세요.', 'error'); return; }
+    window.__statementForForm = { label: `${ed.company || '기준본'} ${ed.position || ''}`.trim(), text: ed.text };
+    toast('"양식 문서" 탭으로 이동합니다. 새 양식 문서를 만들고, "경력기술서(작성본)" 항목에 이 본문이 들어갑니다.', 'success');
+    saveDraft(false).then(() => { if (window.__careerGoTab) window.__careerGoTab('docs'); });
+  }
+
+  // ---------------- 화면: 지원 현황 ----------------
+  function list() {
+    const wrap = el('div', {});
+    const apps = stmts().filter((r) => r.kind !== 'base');
+    const seg = el('div', { class: 'cs-seg' }, [
+      el('button', { class: `nm-btn ${tabSel === 'apps' ? 'nm-btn--primary' : ''}`, onclick: () => { tabSel = 'apps'; draw(); } }, `📋 지원 현황 (${apps.length})`),
+      el('button', { class: `nm-btn ${tabSel === 'base' ? 'nm-btn--primary' : ''}`, onclick: () => { tabSel = 'base'; draw(); } }, '📌 기준 경력기술서'),
+    ]);
+    wrap.append(seg);
+    if (tabSel === 'base') { wrap.append(baseCard()); return wrap; }
+
+    const today = todayISO();
+    const rows = SV.sortRows(apps.map((r) => SV.summarize(r, appState.careerStatementVersions, today)), sortKey, sortDir);
+    const open = rows.filter((r) => ['writing'].includes(r.status) && r.dl.dDay != null && r.dl.dDay >= 0 && r.dl.dDay <= 7).length;
+    wrap.append(el('div', { class: 'cs-toolbar' }, [
+      el('button', { class: 'nm-btn nm-btn--primary', onclick: () => openNew('application') }, '+ 새 지원 건'),
+      el('label', { class: 'cs-inline' }, ['정렬 ', (() => { const s = el('select', { class: 'nm-input' }, Object.entries(SV.SORTS).map(([k, d]) => el('option', { value: k }, d.label))); s.value = sortKey; s.addEventListener('change', () => { sortKey = s.value; draw(); }); return s; })()]),
+      el('button', { class: 'nm-btn', title: '오름/내림차순', onclick: () => { sortDir = sortDir === 'asc' ? 'desc' : 'asc'; draw(); } }, sortDir === 'asc' ? '↑ 오름차순' : '↓ 내림차순'),
+      open ? el('span', { class: 'cs-warn' }, `⏰ 7일 안에 마감되는 작성중 ${open}건`) : null,
+    ]));
+    if (!rows.length) { wrap.append(el('div', { class: 'empty-state' }, '아직 지원 건이 없습니다. "+ 새 지원 건"을 눌러 회사·직무·마감일과 채용 공고를 등록하세요. (기준 경력기술서가 있으면 그 내용으로 시작합니다)')); return wrap; }
+
+    const allOn = rows.length && rows.every((r) => listSel.has(r.id));
+    const selAll = el('input', { type: 'checkbox', title: '전체 선택/해제' }); selAll.checked = !!allOn;
+    selAll.addEventListener('change', () => { if (selAll.checked) rows.forEach((r) => listSel.add(r.id)); else rows.forEach((r) => listSel.delete(r.id)); draw(); });
+    const th = (k, label) => el('th', { class: `cs-th ${sortKey === k ? 'is-sort' : ''}`, onclick: () => { if (sortKey === k) sortDir = sortDir === 'asc' ? 'desc' : 'asc'; else { sortKey = k; sortDir = 'asc'; } draw(); } }, `${label}${sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}`);
+    const n = [...listSel].filter((id) => rows.some((r) => r.id === id)).length;
+    wrap.append(el('div', { class: 'cs-bulk' }, [
+      el('label', { class: 'cs-inline' }, [selAll, ' 전체 선택/해제']),
+      el('span', { class: 'text-muted' }, `선택 ${n}건`),
+      el('button', { class: 'nm-btn nm-btn--danger', disabled: n ? undefined : true, onclick: async () => { const ids = [...listSel]; if (!confirmDialog(`선택한 ${ids.length}건의 지원 건을 삭제할까요? (버전 기록은 DB에 남습니다)`)) return; try { await appState.deleteCareerStatements(ids); ids.forEach((i) => listSel.delete(i)); toast('삭제했어요.', 'success'); draw(); } catch (e) { toast(e.message || '삭제하지 못했습니다.', 'error'); } } }, '선택 삭제'),
+    ]));
+    const tbl = el('table', { class: 'cs-table' }, [
+      el('thead', {}, el('tr', {}, [el('th', {}, ''), th('company', '회사명'), th('position', '지원 직무'), th('deadline', '마감일'), th('createdAt', '최초 작성일'), th('latestNo', '최신 버전'), th('updatedAt', '최종 수정일'), th('score', '매칭도'), th('status', '상태'), el('th', {}, '')])),
+      el('tbody', {}, rows.map((r) => {
+        const cb = el('input', { type: 'checkbox' }); cb.checked = listSel.has(r.id);
+        cb.addEventListener('click', (e) => e.stopPropagation());
+        cb.addEventListener('change', () => { if (cb.checked) listSel.add(r.id); else listSel.delete(r.id); draw(); });
+        return el('tr', { class: `cs-row dl--${r.dl.level}`, 'data-rid': r.id, onclick: () => openExisting(r.id) }, [
+          el('td', {}, cb),
+          el('td', { class: 'cs-co' }, r.company || '(회사명 없음)'),
+          el('td', {}, r.position || '-'),
+          el('td', { class: 'cs-dl' }, r.deadline ? [el('strong', {}, r.deadline), ' ', el('span', { class: `cs-dday dl--${r.dl.level}` }, r.dl.label)] : '-'),
+          el('td', {}, fmtDate(r.createdAt)),
+          el('td', {}, r.latestNo ? `V${r.latestNo} (최초 V${r.firstNo} · 총 ${r.versionCount}개)` : '저장 전'),
+          el('td', {}, fmtTime(r.updatedAt)),
+          el('td', {}, r.score == null ? '-' : el('strong', { class: `cs-score__num is-${tone(r.score)}`, style: 'font-size:14px' }, fmt1(r.score))),
+          el('td', {}, SV.STATUS[r.status] || r.status),
+          el('td', {}, r.hasDraft ? el('span', { class: 'cs-chip is-syn', title: '저장하지 않은 임시저장본이 있습니다' }, '임시저장') : ''),
+        ]);
+      })),
+    ]);
+    wrap.append(el('div', { class: 'cs-tablewrap' }, tbl));
+    return wrap;
+  }
+
+  function baseCard() {
+    const b = baseStmt();
+    const wrap = el('div', { class: 'cs-basecard' });
+    wrap.append(el('p', { class: 'text-muted', style: 'font-size:13px; margin:0 0 10px' }, '기준 경력기술서는 모든 지원 건의 출발점입니다. 내 경력 탭 기록을 바탕으로 만들고, 새 지원 건을 만들 때 이 최신 버전이 복사됩니다(이후 지원 건은 독립적으로 수정되고, 기준본을 고쳐도 기존 지원 건은 바뀌지 않습니다).'));
+    if (!b) { wrap.append(el('div', { class: 'empty-state' }, [el('div', {}, '아직 기준 경력기술서가 없습니다.'), el('button', { class: 'nm-btn nm-btn--primary', style: 'margin-top:8px', onclick: () => openNew('base') }, '+ 기준 경력기술서 만들기 (경력 탭 기록으로 초안)')])); return wrap; }
+    const { first, latest, count } = SV.firstLatest(versionsOf(b.id));
+    const stale = SV.baseIsStale(careerRows(), latest);
+    wrap.append(el('div', { class: 'nm-card' }, [
+      el('div', { class: 'row row--between' }, [
+        el('div', {}, [el('strong', {}, '기준 경력기술서'), el('div', { class: 'text-muted', style: 'font-size:12px' }, latest ? `최신 V${latest.version_no} (${fmtTime(latest.created_at)}) · 최초 V${first.version_no} · 총 ${count}개 · 최초 작성 ${fmtDate(b.created_at)}` : '아직 저장한 버전이 없습니다(임시저장만 있음)')]),
+        el('button', { class: 'nm-btn nm-btn--primary', onclick: () => openExisting(b.id) }, '열기 / 수정'),
+      ]),
+      stale ? el('div', { class: 'cs-warn', style: 'margin-top:8px' }, '⚠️ 마지막 저장 이후 경력 탭의 기록이 바뀌었습니다. 기준본을 열어 "경력 기록으로 초안 다시 만들기"로 반영 여부를 확인하세요.') : null,
+    ]));
+    return wrap;
+  }
+
+  // ---------------- 화면: 편집기 ----------------
+  function refreshHeader() {
+    const s = host && host.querySelector('.cs-draftstate'); if (!s || !ed) return;
+    s.textContent = ed.dirty ? '● 저장 안 된 변경' : ed.draftAt ? `임시저장됨 ${fmtTime(ed.draftAt).slice(11)}` : (ed.id ? '저장됨' : '새 문서');
+    s.className = `cs-draftstate ${ed.dirty ? 'is-dirty' : ''}`;
   }
 
   function scorePanel(c) {
-    const { res, sug } = c;
-    const base = ed.baseline;
+    const { res, sug, baseRes } = c;
+    const verList = ed.id ? SV.firstLatest(versionsOf(ed.id)) : { first: null, latest: null };
+    const first = verList.first && verList.first.match_score && typeof verList.first.match_score.score === 'number' ? verList.first.match_score.score : null;
     const cur = res.score;
-    const delta = base ? Math.round((cur - base.score) * 10) / 10 : null;
-    const bar = (v, label, sub) => el('div', { class: 'cs-bar' }, [
-      el('div', { class: 'cs-bar__top' }, [el('span', {}, label), el('strong', {}, v == null ? '-' : `${fmt(v)}점`)]),
-      el('div', { class: 'cs-bar__track' }, el('div', { class: `cs-bar__fill is-${tone(v || 0)}`, style: `width:${Math.max(0, Math.min(100, v || 0))}%` })),
-      sub ? el('div', { class: 'text-muted', style: 'font-size:11px' }, sub) : null,
-    ]);
+    const ref = baseRes ? baseRes.score : first;
+    const delta = ref == null ? null : Math.round((cur - ref) * 10) / 10;
+    const box = (lab, v, cls = '') => el('div', { class: `cs-score ${cls}` }, [el('div', { class: 'cs-score__lab' }, lab), el('div', { class: `cs-score__num ${v == null ? '' : 'is-' + tone(v)}` }, v == null ? '—' : fmt1(v))]);
     const panel = el('div', { class: 'cs-panel' });
     panel.append(el('div', { class: 'cs-scores' }, [
-      el('div', { class: 'cs-score' }, [el('div', { class: 'cs-score__lab' }, '수정 전'), el('div', { class: 'cs-score__num' }, base ? fmt(base.score) : '—')]),
+      ed.kind === 'application' ? box('기준본(최신)', baseRes ? baseRes.score : null) : null,
+      ed.kind === 'application' ? el('div', { class: 'cs-arrow' }, '→') : null,
+      box(`최초 저장${verList.first ? ` V${verList.first.version_no}` : ''}`, first),
       el('div', { class: 'cs-arrow' }, '→'),
-      el('div', { class: 'cs-score cs-score--cur' }, [el('div', { class: 'cs-score__lab' }, '현재 매칭도'), el('div', { class: `cs-score__num is-${tone(cur)}` }, fmt(cur))]),
-      el('div', { class: `cs-delta ${delta == null ? '' : delta > 0 ? 'is-up' : delta < 0 ? 'is-down' : ''}` }, delta == null ? '수정 전 기준 없음' : `${delta > 0 ? '▲' : delta < 0 ? '▼' : '='} ${Math.abs(delta)}점`),
+      box('현재 작성본', cur, 'cs-score--cur'),
+      el('div', { class: `cs-delta ${delta == null ? '' : delta > 0 ? 'is-up' : delta < 0 ? 'is-down' : ''}` }, delta == null ? '비교 기준 없음' : `${baseRes ? '기준본 대비 ' : '최초 대비 '}${delta > 0 ? '▲' : delta < 0 ? '▼' : '='} ${Math.abs(delta)}점`),
     ]));
-    panel.append(
-      bar(res.potential, '잠재 매칭도 (내 경력 기록까지 반영하면)', `현재와의 차이 ${fmt(res.potential - cur)}점 = 기록에 근거가 있는데 기술서에 아직 안 쓴 내용`),
-      el('div', { class: 'cs-sub' }, ['required', 'duties', 'preferred'].map((k) => el('div', { class: 'cs-sub__i' }, [el('div', { class: 'text-muted', style: 'font-size:11px' }, `${SL.SECTION_LABEL[k]}(${res.bySection[k].count})`), el('strong', {}, res.bySection[k].pct == null ? '-' : `${fmt(res.bySection[k].pct)}`)]))),
-    );
+    const bar = (v, label, sub) => el('div', { class: 'cs-bar' }, [el('div', { class: 'cs-bar__top' }, [el('span', {}, label), el('strong', {}, v == null ? '-' : `${fmt1(v)}점`)]), el('div', { class: 'cs-bar__track' }, el('div', { class: `cs-bar__fill is-${tone(v || 0)}`, style: `width:${Math.max(0, Math.min(100, v || 0))}%` })), sub ? el('div', { class: 'text-muted', style: 'font-size:11px' }, sub) : null]);
+    panel.append(bar(res.potential, '잠재 매칭도 (내 경력 기록까지 반영하면)', `현재와의 차이 ${fmt1(res.potential - cur)}점 = 기록에 근거가 있는데 기술서에 아직 안 쓴 내용`));
+    panel.append(el('div', { class: 'cs-sub' }, ['required', 'duties', 'preferred'].map((k) => el('div', { class: 'cs-sub__i' }, [el('div', { class: 'text-muted', style: 'font-size:11px' }, `${SL.SECTION_LABEL[k]}(${res.bySection[k].count})`), el('strong', {}, res.bySection[k].pct == null ? '-' : fmt1(res.bySection[k].pct))]))));
     const conds = [];
     if (res.years) conds.push(`경력 ${res.years.required}년 이상 요구 · 내 경력 ${res.years.have}년 → ${res.years.score >= 1 ? '충족 ✅' : `부족 ❌ (달성 ${Math.round(res.years.score * 100)}%)`}`);
     if (res.edu) conds.push(`학력 ${res.edu.required} 이상 요구 → ${res.edu.ok ? '충족 ✅' : '확인 필요 ⚠️ (학력 기록의 학위/전공에 학사·석사 등을 적어 주세요)'}`);
     if (conds.length) panel.append(el('ul', { class: 'cs-conds' }, conds.map((t) => el('li', {}, t))));
-    if (ed.jd.trim() && !res.items.length) panel.append(el('div', { class: 'text-muted' }, '공고에서 키워드를 찾지 못했습니다. 자격요건·우대사항·담당업무 내용을 붙여넣어 주세요.'));
+    if (!ed.jd.trim()) panel.append(el('div', { class: 'text-muted', style: 'font-size:12px' }, '← 왼쪽에 채용 공고를 붙여넣으면 매칭도와 보완 제안이 나타납니다.'));
+    else if (!res.items.length) panel.append(el('div', { class: 'text-muted' }, '공고에서 키워드를 찾지 못했습니다. 자격요건·우대사항·담당업무 내용을 붙여넣어 주세요.'));
     if (res.items.length) {
       panel.append(el('div', { class: 'cs-legend' }, [el('span', { class: 'cs-chip is-hit' }, '기술서에 있음'), el('span', { class: 'cs-chip is-syn' }, '표현만 다름'), el('span', { class: 'cs-chip is-evi' }, '기록엔 있음'), el('span', { class: 'cs-chip is-miss' }, '근거 없음')]));
-      panel.append(el('div', { class: 'cs-chips' }, res.items.map(chip)));
+      panel.append(el('div', { class: 'cs-chips' }, res.items.map((it) => {
+        const cls = it.hit >= 1 ? 'is-hit' : it.hit > 0 ? 'is-syn' : it.potential > 0 ? 'is-evi' : 'is-miss';
+        return el('span', { class: `cs-chip ${cls}`, title: SL.SECTION_LABEL[it.section] }, it.term);
+      })));
     }
     if (sug.length) {
       panel.append(el('h4', { style: 'margin:14px 0 6px' }, '✍️ 문구 수정 제안'));
       panel.append(el('div', { class: 'cs-sugs' }, sug.map((s) => el('div', { class: `cs-sug cs-sug--${s.kind}` }, [
         el('div', { class: 'cs-sug__tag' }, s.kind === 'reword' ? '표현 맞춤' : s.kind === 'add' ? '근거 문장 추가' : '보완 필요'),
         el('div', { class: 'cs-sug__txt' }, s.text),
-        s.apply ? el('button', { class: 'nm-btn', onclick: () => { ed.text = SL.applySuggestion(ed.text, s); ed.dirty = true; draw(window.__careerStatementHost); } }, '적용') : null,
+        s.apply ? el('button', { class: 'nm-btn', onclick: () => { ed.text = SL.applySuggestion(ed.text, s); ed.dirty = true; scheduleAuto(); redrawEditor(); } }, '적용') : null,
       ]))));
     }
-    panel.append(el('p', { class: 'text-muted', style: 'font-size:11px; margin-top:12px' }, '※ 키워드·표현 일치로 계산하는 규칙 기반 분석입니다(의미를 이해하는 AI 평가가 아님). 점수를 올리려고 경력에 없는 내용을 쓰지 마세요 — "근거 없음"은 실제 경험을 기록에 먼저 추가하라는 뜻입니다.'));
+    panel.append(aiBox(c));
+    panel.append(el('p', { class: 'text-muted', style: 'font-size:11px; margin-top:12px' }, '※ 키워드·표현 일치로 계산하는 규칙 기반 분석입니다(의미를 이해하는 AI 평가가 아님). 점수는 "빠뜨린 항목 점검표"로 쓰세요. 점수를 올리려고 경력에 없는 내용을 쓰지 마세요 — "근거 없음"은 실제 경험을 경력 기록에 먼저 추가하라는 뜻입니다.'));
     return panel;
   }
 
-  function editor(host) {
-    const c = compute();
-    const wrap = el('div', { class: 'cs-editor' });
-    const input = (label, key, ph) => el('label', { class: 'cs-field' }, [el('span', {}, label), (() => { const i = el('input', { class: 'nm-input', placeholder: ph || '' }); i.value = ed[key]; i.addEventListener('input', () => { ed[key] = i.value; ed.dirty = true; }); return i; })()]);
-    wrap.append(
-      el('div', { class: 'row', style: 'gap:8px; margin-bottom:10px' }, [
-        el('button', { class: 'nm-btn', onclick: () => { if (ed.dirty && !confirmDialog('저장하지 않은 변경이 있습니다. 목록으로 돌아갈까요?')) return; toList(); } }, '← 목록'),
-        el('button', { class: 'nm-btn nm-btn--primary', onclick: () => save(host) }, ed.dirty ? '💾 저장 *' : '💾 저장'),
-        el('button', { class: 'nm-btn', title: '현재 기술서 상태를 "수정 전" 점수로 기록합니다', onclick: () => { const now = compute().res; ed.baseline = { score: now.score, potential: now.potential, at: new Date().toISOString() }; ed.original = ed.text; ed.dirty = true; draw(host); toast('현재 상태를 수정 전 기준으로 기록했어요. 저장하면 유지됩니다.', 'success'); } }, '🎯 지금을 "수정 전"으로 기록'),
-      ]),
-      el('div', { class: 'cs-grid3' }, [input('제목', 'title', '예: 가나다㈜ 백엔드 지원'), input('지원 회사', 'company'), input('지원 직무', 'position')]),
-    );
-    const jdBox = el('textarea', { class: 'nm-input cs-ta', rows: '16', placeholder: '채용 공고를 그대로 붙여넣으세요.\n[담당업무] / [자격요건] / [우대사항] / [채용조건] 머리말이 있으면 항목별로 가중치를 다르게 반영합니다.\n(필수 3 · 담당업무 2 · 우대 1)' });
-    jdBox.value = ed.jd;
-    const stBox = el('textarea', { class: 'nm-input cs-ta', rows: '16', placeholder: '경력기술서를 작성하거나 "경력에서 초안 만들기"를 눌러 시작하세요.' });
-    stBox.value = ed.text;
-    let t = null;
-    const refresh = () => { clearTimeout(t); t = setTimeout(() => { const pos = [document.activeElement === jdBox ? 'jd' : document.activeElement === stBox ? 'st' : null, (document.activeElement || {}).selectionStart]; redrawPanel(); void pos; }, 250); };
-    jdBox.addEventListener('input', () => { ed.jd = jdBox.value; ed.dirty = true; refresh(); });
-    stBox.addEventListener('input', () => { ed.text = stBox.value; ed.dirty = true; refresh(); });
-    const panelHost = el('div', { class: 'cs-panel-host' });
-    function redrawPanel() { panelHost.replaceChildren(scorePanel(compute())); }
-    redrawPanel();
-    wrap.append(el('div', { class: 'cs-cols' }, [
-      el('div', {}, [el('h4', { style: 'margin:0 0 6px' }, '① 채용 공고'), jdBox,
-        el('h4', { style: 'margin:14px 0 6px' }, '② 경력기술서'),
-        el('div', { class: 'row', style: 'gap:6px; flex-wrap:wrap; margin-bottom:6px' }, [
-          el('button', { class: 'nm-btn', onclick: () => { const d = SL.buildDraft(appState.career.experiences, { CL, todayIso: todayISO() }); if (!d) { toast('먼저 "경력" 탭에 경력을 등록해 주세요.', 'error'); return; } if (ed.text.trim() && !confirmDialog('현재 내용을 경력 기록 기반 초안으로 바꿀까요?')) return; ed.text = d; ed.dirty = true; draw(host); } }, '📥 경력에서 초안 만들기'),
-          el('button', { class: 'nm-btn', onclick: async () => { try { await navigator.clipboard.writeText(ed.text); toast('복사했어요.', 'success'); } catch { toast('복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'error'); } } }, '📋 복사'),
-          el('button', { class: 'nm-btn', onclick: () => { const b = new Blob(['﻿' + ed.text], { type: 'text/plain;charset=utf-8' }); const u = URL.createObjectURL(b); const a = document.createElement('a'); a.href = u; a.download = `경력기술서_${(ed.company || ed.title || '초안').replace(/[\\/:*?"<>|]/g, '')}.txt`; a.click(); URL.revokeObjectURL(u); } }, '⬇ .txt'),
-        ]),
-        stBox]),
-      panelHost,
+  function aiBox(c) {
+    const det = el('details', { class: 'cs-ai' });
+    det.append(el('summary', {}, '🤖 AI로 작성·다듬기 (Claude 구독에 붙여넣기)'));
+    det.append(el('p', { class: 'text-muted', style: 'font-size:12px; margin:6px 0' }, '① [프롬프트 복사] → ② claude.ai 대화창에 붙여넣기 → ③ 받은 답변을 아래 칸에 붙여넣고 [반영]. 앱이 내용을 외부로 보내지 않고, 보낼 내용은 직접 확인하고 붙여넣습니다. 프롬프트에는 "없는 경험을 만들지 말 것" 규칙이 들어 있습니다.'));
+    det.append(el('button', { class: 'nm-btn', onclick: async () => {
+      const cc = compute();
+      const missing = cc.sug.map((s) => ({ term: s.term, kind: s.kind }));
+      const evid = cc.sug.filter((s) => s.kind === 'add').map((s) => ({ source: s.source, sentence: s.sentence }));
+      const prompt = SV.buildAiPrompt({ company: ed.company, position: ed.position, jdText: ed.jd, statementText: ed.text, missing, evidence: evid });
+      try { await navigator.clipboard.writeText(prompt); toast('프롬프트를 복사했어요. Claude 대화창에 붙여넣으세요.', 'success'); } catch { toast('복사하지 못했습니다. 아래 칸에서 직접 복사해 주세요.', 'error'); ta.value = prompt; }
+    } }, '📋 프롬프트 복사'));
+    const ta = el('textarea', { class: 'nm-input cs-ta', rows: '6', placeholder: 'Claude가 준 답변을 여기에 붙여넣으세요.' });
+    det.append(ta, el('div', { class: 'row', style: 'gap:6px; margin-top:6px' }, [
+      el('button', { class: 'nm-btn', onclick: () => { if (!ta.value.trim()) return; if (!confirmDialog('현재 작성본을 이 답변으로 바꿀까요? (바꾼 뒤 저장하기 전에는 이전 저장 버전이 그대로 남아 있습니다)')) return; ed.text = ta.value.trim(); ed.dirty = true; scheduleAuto(); redrawEditor(); } }, '덮어쓰기로 반영'),
+      el('button', { class: 'nm-btn', onclick: () => { if (!ta.value.trim()) return; ed.text = `${ed.text.replace(/\s+$/, '')}\n\n${ta.value.trim()}\n`; ed.dirty = true; scheduleAuto(); redrawEditor(); } }, '끝에 추가'),
     ]));
-    return wrap;
+    return det;
   }
 
-  function list(host) {
-    const rows = appState.careerStatements || [];
-    const wrap = el('div', {});
-    wrap.append(el('div', { class: 'row row--between', style: 'margin-bottom:10px' }, [
-      el('p', { class: 'text-muted', style: 'margin:0; font-size:13px' }, '지원할 회사의 채용 공고를 붙여넣으면 내 경력과의 매칭도를 숫자로 보여 주고, 기술서 문구를 고쳐 가며 점수 변화를 확인할 수 있어요.'),
-      el('button', { class: 'nm-btn nm-btn--primary', onclick: () => openDoc('new') }, '+ 새 경력기술서'),
+  function versionsPanel() {
+    const box = el('div', { class: 'cs-vers' });
+    if (!ed.id) { box.append(el('h4', { style: 'margin:0 0 6px' }, '🕘 버전 이력'), el('div', { class: 'text-muted', style: 'font-size:12px' }, '아직 저장한 버전이 없습니다. [저장]을 누르면 V1 이 만들어집니다.')); return box; }
+    const all = versionsOf(ed.id).slice().sort((a, b) => b.version_no - a.version_no);
+    const liveV = all.filter((v) => !v.deleted_at); const shown = showDeleted ? all : liveV;
+    const { first, latest } = SV.firstLatest(all);
+    const ids = shown.map((v) => v.id);
+    const allOn = ids.length && ids.every((i) => verSel.has(i));
+    const selAll = el('input', { type: 'checkbox', title: '전체 선택/해제' }); selAll.checked = !!allOn;
+    selAll.addEventListener('change', () => { if (selAll.checked) ids.forEach((i) => verSel.add(i)); else ids.forEach((i) => verSel.delete(i)); renderVersions(); });
+    const selN = [...verSel].filter((i) => ids.includes(i));
+    const selLive = selN.filter((i) => !all.find((v) => v.id === i).deleted_at);
+    const selDel = selN.filter((i) => all.find((v) => v.id === i).deleted_at);
+    box.append(el('div', { class: 'row row--between' }, [el('h4', { style: 'margin:0' }, `🕘 버전 이력 (${liveV.length}개)`), el('label', { class: 'cs-inline text-muted', style: 'font-size:12px' }, [(() => { const c = el('input', { type: 'checkbox' }); c.checked = showDeleted; c.addEventListener('change', () => { showDeleted = c.checked; renderVersions(); }); return c; })(), ' 삭제된 버전도 보기'])]));
+    box.append(el('div', { class: 'cs-bulk' }, [
+      el('label', { class: 'cs-inline' }, [selAll, ' 전체 선택/해제']),
+      el('span', { class: 'text-muted' }, `선택 ${selN.length}개`),
+      el('button', { class: 'nm-btn nm-btn--danger', disabled: selLive.length ? undefined : true, onclick: () => deleteVersions(selLive) }, '선택 삭제'),
+      selDel.length ? el('button', { class: 'nm-btn', onclick: () => restoreVersions(selDel) }, '선택 복원') : null,
     ]));
-    if (!rows.length) { wrap.append(el('div', { class: 'empty-state' }, '아직 경력기술서가 없습니다. "+ 새 경력기술서"로 시작하세요. (처음이면 Supabase에서 0034 마이그레이션을 1회 실행해야 저장됩니다.)')); return wrap; }
-    wrap.append(el('div', { class: 'item-list' }, rows.filter((r) => !r.deleted_at).map((r) => {
-      const jd = SL.analyzeJd(r.jd_text || '');
-      const res = SL.scoreMatch(jd, { statementText: r.statement_text, evidenceText: evidence().map((e) => e.text).join('\n'), months: months(), eduMax: eduMax() });
-      const b = r.baseline_score && typeof r.baseline_score.score === 'number' ? r.baseline_score.score : null;
-      return el('div', { class: 'item-row', style: 'cursor:pointer', onclick: () => openDoc(r.id) }, [
-        el('div', { class: 'item-row__main' }, [
-          el('div', { style: 'font-weight:600' }, r.title),
-          el('div', { class: 'text-muted', style: 'font-size:12px' }, [r.company_name, r.position_title].filter(Boolean).join(' · ') || '-'),
+    if (!shown.length) box.append(el('div', { class: 'text-muted', style: 'font-size:12px' }, '표시할 버전이 없습니다.'));
+    box.append(el('div', { class: 'cs-verlist' }, shown.map((v) => {
+      const cb = el('input', { type: 'checkbox' }); cb.checked = verSel.has(v.id);
+      cb.addEventListener('change', () => { if (cb.checked) verSel.add(v.id); else verSel.delete(v.id); renderVersions(); });
+      return el('div', { class: `cs-ver ${v.deleted_at ? 'is-deleted' : ''}`, 'data-ver': v.version_no }, [
+        cb,
+        el('div', { class: 'cs-ver__main' }, [
+          el('div', {}, [el('strong', {}, `V${v.version_no}`), first && v.id === first.id ? el('span', { class: 'cs-chip is-evi' }, '최초') : null, latest && v.id === latest.id ? el('span', { class: 'cs-chip is-hit' }, '최신') : null, v.deleted_at ? el('span', { class: 'cs-chip is-miss' }, '삭제됨') : null, typeof (v.match_score || {}).score === 'number' ? el('span', { class: 'text-muted', style: 'font-size:11px; margin-left:6px' }, `매칭도 ${fmt1(v.match_score.score)}`) : null]),
+          el('div', { class: 'text-muted', style: 'font-size:11px' }, `${fmtTime(v.created_at)}${v.note ? ' · ' + v.note : ''}`),
         ]),
-        el('div', { class: 'text-muted', style: 'font-size:12px; text-align:right' }, [b != null ? `수정 전 ${fmt(b)} → ` : '', el('strong', { class: `cs-score__num is-${tone(res.score)}`, style: 'font-size:16px' }, `${fmt(res.score)}점`)]),
-        el('button', { class: 'nm-btn nm-btn--icon', title: '삭제', onclick: async (e) => { e.stopPropagation(); if (!confirmDialog(`"${r.title}"을(를) 삭제할까요?`)) return; try { await appState.deleteCareerStatements([r.id]); toast('삭제했어요.', 'success'); } catch (err) { toast(err.message || '삭제하지 못했습니다.', 'error'); } } }, '🗑'),
+        el('div', { class: 'cs-ver__btns' }, [
+          v.deleted_at ? null : el('button', { class: 'nm-btn', title: '이 버전을 편집기로 불러옵니다(저장하면 새 버전)', onclick: () => loadVersion(v) }, '불러오기'),
+          v.deleted_at ? null : el('button', { class: 'nm-btn', onclick: () => compareVersion(v, all) }, '비교'),
+          v.deleted_at ? null : el('button', { class: 'nm-btn', title: '이 버전을 docx로', onclick: () => exportDocx(v.body, v.version_no) }, '📄'),
+          v.deleted_at ? el('button', { class: 'nm-btn', onclick: () => restoreVersions([v.id]) }, '복원') : el('button', { class: 'nm-btn nm-btn--danger', onclick: () => deleteVersions([v.id]) }, '삭제'),
+        ]),
       ]);
     })));
+    box.append(el('p', { class: 'text-muted', style: 'font-size:11px; margin-top:8px' }, '※ 저장한 버전은 바뀌지 않습니다. "불러오기"로 고친 뒤 저장하면 새 버전이 만들어지고, 삭제는 숨김 처리라 "삭제된 버전도 보기"에서 복원할 수 있습니다.'));
+    return box;
+  }
+  async function deleteVersions(ids) {
+    if (!ids.length || !confirmDialog(`${ids.length}개 버전을 삭제할까요? (숨김 처리 — 복원할 수 있습니다)`)) return;
+    try { await appState.setCareerStatementVersionsDeleted(ids, true); ids.forEach((i) => verSel.delete(i)); const l = SV.firstLatest(versionsOf(ed.id)).latest; await appState.updateCareerStatement(ed.id, { statement_text: l ? l.body : '', latest_version_no: l ? l.version_no : 0 }); toast('삭제했어요.', 'success'); renderVersions(); } catch (e) { toast(e.message || '삭제하지 못했습니다.', 'error'); }
+  }
+  async function restoreVersions(ids) {
+    try { await appState.setCareerStatementVersionsDeleted(ids, false); ids.forEach((i) => verSel.delete(i)); const l = SV.firstLatest(versionsOf(ed.id)).latest; if (l) await appState.updateCareerStatement(ed.id, { statement_text: l.body, latest_version_no: l.version_no }); toast('복원했어요.', 'success'); renderVersions(); } catch (e) { toast(e.message || '복원하지 못했습니다.', 'error'); }
+  }
+  function loadVersion(v) {
+    if (ed.dirty && !confirmDialog('저장하지 않은 변경이 사라집니다. V' + v.version_no + ' 을(를) 불러올까요?')) return;
+    ed.text = v.body; ed.loadedFrom = v.version_no; ed.dirty = true; ed.fromDraft = false; scheduleAuto(); redrawEditor();
+  }
+  function compareVersion(v, all) {
+    const live = all.filter((x) => !x.deleted_at).sort((a, b) => a.version_no - b.version_no);
+    const idx = live.findIndex((x) => x.id === v.id); const prev = idx > 0 ? live[idx - 1] : null;
+    openModal({ title: `V${v.version_no} ${prev ? `← V${prev.version_no} 과(와) 비교` : '(이전 버전 없음)'}`, contentBuilder(body) {
+      const d = SV.diffLines(prev ? prev.body : '', v.body);
+      body.append(el('div', { class: 'cs-diff' }, d.map((x) => el('div', { class: `cs-diff__l is-${x.t}` }, `${x.t === 'add' ? '+ ' : x.t === 'del' ? '- ' : '  '}${x.text}`))));
+      body.append(el('p', { class: 'text-muted', style: 'font-size:11px' }, '+ 초록: 이 버전에서 추가된 줄 / - 빨강: 이전 버전에서 빠진 줄'));
+    } });
+  }
+
+  function renderVersions() { const h = host && host.querySelector('.cs-vers-host'); if (h) h.replaceChildren(versionsPanel()); refreshHeader(); }
+  function redrawEditor() { if (view === 'editor') draw(); }
+
+  function editor() {
+    const c0 = compute();
+    const wrap = el('div', { class: 'cs-editor' });
+    const isBase = ed.kind === 'base';
+    const latest = ed.id ? SV.firstLatest(versionsOf(ed.id)).latest : null;
+    const field = (label, key, type, ph) => el('label', { class: 'cs-field' }, [el('span', {}, label), (() => { const i = el('input', { class: 'nm-input', type: type || 'text', placeholder: ph || '' }); i.value = ed[key]; i.addEventListener('input', () => { ed[key] = i.value; ed.dirty = true; refreshHeader(); scheduleAuto(); }); i.addEventListener('change', () => { ed[key] = i.value; ed.dirty = true; scheduleAuto(); }); return i; })()]);
+    const statusSel = el('label', { class: 'cs-field' }, [el('span', {}, '진행 상태'), (() => { const s = el('select', { class: 'nm-input' }, Object.entries(SV.STATUS).map(([k, l]) => el('option', { value: k }, l))); s.value = ed.status; s.addEventListener('change', () => { ed.status = s.value; ed.dirty = true; scheduleAuto(); refreshHeader(); }); return s; })()]);
+    wrap.append(el('div', { class: 'cs-head' }, [
+      el('button', { class: 'nm-btn', onclick: backToList }, '← 목록'),
+      el('strong', { class: 'cs-h1' }, isBase ? '📌 기준 경력기술서' : (ed.id ? `📋 ${ed.company || '지원 건'} · ${ed.position || ''}` : '📋 새 지원 건')),
+      el('span', { class: 'cs-draftstate' }, ''),
+      el('span', { style: 'flex:1' }),
+      el('button', { class: 'nm-btn', onclick: () => saveDraft(true) }, '📝 임시저장'),
+      el('button', { class: 'nm-btn nm-btn--primary', onclick: saveVersion }, `💾 저장 (V${SV.nextVersionNo(ed.id ? versionsOf(ed.id) : [])}로)`),
+      el('button', { class: 'nm-btn', onclick: () => exportDocx(ed.text, null) }, '📄 docx (현재 작성본)'),
+      el('button', { class: 'nm-btn', onclick: sendToForm }, '📎 지정 양식으로 채우기'),
+    ]));
+    if (ed.fromDraft) wrap.append(el('div', { class: 'cs-banner' }, [`임시저장본을 불러왔어요${latest ? ` (마지막 저장은 V${latest.version_no})` : ''}. `, latest ? el('button', { class: 'nm-btn', onclick: () => { if (!confirmDialog('임시저장본을 버리고 최신 저장 버전으로 되돌릴까요?')) return; ed.text = latest.body; ed.fromDraft = false; ed.dirty = true; scheduleAuto(); redrawEditor(); } }, '최신 저장본으로 되돌리기') : null]));
+    if (ed.loadedFrom) wrap.append(el('div', { class: 'cs-banner' }, `V${ed.loadedFrom} 을(를) 불러와 수정 중입니다. 저장하면 새 버전이 만들어집니다.`));
+    if (ed.sourceNote && !ed.id) wrap.append(el('div', { class: 'cs-banner' }, `출발점: ${ed.sourceNote}`));
+    if (isBase && latest && SV.baseIsStale(careerRows(), latest)) wrap.append(el('div', { class: 'cs-banner cs-banner--warn' }, ['경력 탭의 기록이 마지막 저장 이후 바뀌었습니다. ', el('button', { class: 'nm-btn', onclick: () => { if (!confirmDialog('현재 작성본을 경력 탭 기록으로 만든 새 초안으로 바꿀까요? (저장 전까지 기존 버전은 그대로입니다)')) return; ed.text = SL.buildDraft(appState.career.experiences, { CL, todayIso: todayISO() }); ed.dirty = true; scheduleAuto(); redrawEditor(); } }, '경력 기록으로 초안 다시 만들기')]));
+    if (!isBase) wrap.append(el('div', { class: 'cs-grid4' }, [field('지원 회사', 'company', 'text', '예: 가나다㈜'), field('지원 직무', 'position', 'text', '예: 백엔드 개발자'), field('제출 마감일', 'deadline', 'date'), statusSel]));
+    if (!isBase) wrap.append(el('div', { class: 'cs-grid1' }, [field('채용 공고 주소(선택)', 'jobUrl', 'url', 'https://...')]));
+    const jdBox = el('textarea', { class: 'nm-input cs-ta', rows: '14', placeholder: '채용 공고를 그대로 붙여넣으세요.\n[담당업무] / [자격요건] / [우대사항] / [채용조건] 머리말이 있으면 항목별로 가중치를 다르게 반영합니다.\n(필수 3 · 담당업무 2 · 우대 1) — 공고 원문은 이 지원 건에 함께 보관됩니다.' });
+    jdBox.value = ed.jd;
+    const stBox = el('textarea', { class: 'nm-input cs-ta cs-ta--main', rows: '18', placeholder: '경력기술서를 작성하세요.' }); stBox.value = ed.text;
+    const panelHost = el('div', { class: 'cs-panel-host' });
+    let t = null; const redrawPanel = () => panelHost.replaceChildren(scorePanel(compute()));
+    const refresh = () => { clearTimeout(t); t = setTimeout(() => { const keep = document.activeElement; panelHost.replaceChildren(scorePanel(compute())); if (keep && keep.focus && document.contains(keep)) keep.focus(); }, 250); };
+    jdBox.addEventListener('input', () => { ed.jd = jdBox.value; ed.dirty = true; refreshHeader(); refresh(); scheduleAuto(); });
+    stBox.addEventListener('input', () => { ed.text = stBox.value; ed.dirty = true; refreshHeader(); refresh(); scheduleAuto(); });
+    redrawPanel();
+    const memo = el('input', { class: 'nm-input', placeholder: '이번 저장의 변경 메모(선택) — 예: 공고의 Python 경험 강조' }); memo.value = ed.note; memo.addEventListener('input', () => { ed.note = memo.value; });
+    wrap.append(el('div', { class: 'cs-cols' }, [
+      el('div', {}, [
+        isBase ? null : el('h4', { style: 'margin:0 0 6px' }, '① 채용 공고'), isBase ? null : jdBox,
+        el('div', { class: 'row', style: 'gap:6px; flex-wrap:wrap; margin:12px 0 6px; align-items:center' }, [
+          el('h4', { style: 'margin:0' }, isBase ? '경력기술서(기준본)' : '② 경력기술서'),
+          el('button', { class: 'nm-btn', onclick: () => { const d = SL.buildDraft(appState.career.experiences, { CL, todayIso: todayISO() }); if (!d) { toast('먼저 "경력" 탭에 경력을 등록해 주세요.', 'error'); return; } if (ed.text.trim() && !confirmDialog('현재 내용을 경력 기록 기반 초안으로 바꿀까요?')) return; ed.text = d; ed.dirty = true; scheduleAuto(); redrawEditor(); } }, '📥 경력 기록으로 초안 만들기'),
+          el('button', { class: 'nm-btn', onclick: async () => { try { await navigator.clipboard.writeText(ed.text); toast('복사했어요.', 'success'); } catch { toast('복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'error'); } } }, '📋 복사'),
+        ]),
+        stBox,
+        el('div', { style: 'margin-top:6px' }, memo),
+        el('div', { class: 'cs-vers-host', style: 'margin-top:14px' }, versionsPanel()),
+      ]),
+      isBase ? el('div', {}, [el('div', { class: 'cs-banner' }, '기준본은 채용 공고 없이 작성합니다. 지원 건에서 공고를 붙여넣으면 이 기준본과의 매칭도가 계산됩니다.'), el('div', { class: 'cs-vers-host-2' })]) : panelHost,
+    ]));
+    setTimeout(refreshHeader, 0);
     return wrap;
   }
 
-  function draw(host) {
-    window.__careerStatementHost = host;
-    window.__careerStatementRedraw = () => draw(host);
-    host.replaceChildren(sel === null ? list(host) : editor(host));
+  function draw() {
+    if (!host) return;
+    host.replaceChildren(view === 'editor' && ed ? editor() : list());
   }
-
-  function renderCareerStatements(host) { draw(host); }
-  window.renderCareerStatements = renderCareerStatements;
+  window.renderCareerStatements = function (h) { host = h; if (view === 'editor' && !ed) view = 'list'; draw(); };
 })();

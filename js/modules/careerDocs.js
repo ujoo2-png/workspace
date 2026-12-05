@@ -293,7 +293,7 @@
     // ================================================================
     function datasetFor(options) {
       registerCols();
-      return FT.buildDataset({ career: appState.career, basic: appState.careerBasic, profile: appState.profile, todayIso: todayISO(), order: options.order || 'asc' });
+      return FT.buildDataset({ career: appState.career, basic: appState.careerBasic, profile: appState.profile, todayIso: todayISO(), order: options.order || 'asc', statementText: (window.__statementForForm && window.__statementForForm.text) || '' });
     }
     function findRec(cat, id) { return (appState.career[cat] || []).find((r) => r.id === id) || null; }
     const defaultOptions = () => ({ dateFormat: CL.DEFAULT_DATE_FORMAT, order: 'asc', addRows: true });
@@ -722,7 +722,7 @@
         setTouched();
         drawMatching();
       }
-      const isMultiline = (f) => f.source === 'summary.narrative' || /\.note$/.test(f.source) || /\n/.test(S.values.scalars[f.id] || '');
+      const isMultiline = (f) => f.source === 'summary.narrative' || f.source === 'summary.statement' || /\.note$/.test(f.source) || /\n/.test(S.values.scalars[f.id] || '');
 
       function scalarSection() {
         const scalars = S.mapping.fields.filter((f) => f.kind === 'scalar');
