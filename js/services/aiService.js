@@ -16,7 +16,8 @@
   // 형식은 느슨하게 본다: 예전 키는 "AIza…", 새 키는 "AQ.…" 로 시작한다(Google 이 형식을 바꿔 왔다). 공백 없는 20자 이상 토큰이면 통과.
   const isKeyShape = (v) => /^[0-9A-Za-z][0-9A-Za-z_.\-]{19,}$/.test(String(v || '').trim());
   const hasKey = () => isKeyShape(getKey());
-  const DEFAULT_MODEL = 'gemini-2.5-flash';
+  // 고정 버전 이름(예: gemini-2.5-flash)은 Google 이 내리면 404 가 된다 → 항상 최신을 가리키는 별칭을 기본으로 쓴다.
+  const DEFAULT_MODEL = 'gemini-flash-latest';
   const getModel = () => getRaw(MODEL).trim() || DEFAULT_MODEL;
   const setModel = (v) => setRaw(MODEL, v);
 
@@ -44,8 +45,14 @@
     catch (e) { clearTimeout(t); throw new Error(e && e.name === 'AbortError' ? '응답이 너무 오래 걸려 중단했습니다(60초).' : '네트워크 오류: 인터넷 연결 또는 키의 "웹사이트 제한" 설정을 확인하세요.'); }
     clearTimeout(t);
     let body = null; try { body = await res.json(); } catch { /* JSON 아님 */ }
-    if (!res.ok) throw httpError(res.status, body);
+    if (!res.ok) { const err = httpError(res.status, body); err.status = res.status; throw err; }
     return body;
+  }
+
+  /** 자동 선택 우선순위(작을수록 먼저): -latest 별칭 → 안정 flash → flash-lite → pro → preview/exp/omni 등 불안정 모델. */
+  function modelRank(id) {
+    const base = /flash/.test(id) && !/lite/.test(id) ? 10 : /lite/.test(id) ? 20 : /pro/.test(id) ? 30 : 40;
+    return base + (/latest/.test(id) ? -5 : 0) + (/preview|exp|thinking/.test(id) ? 50 : 0) + (/omni/.test(id) ? 60 : 0);
   }
 
   /** 이 키로 쓸 수 있는 텍스트 생성 모델 목록(이름 하드코딩이 낡는 것을 피한다). */
@@ -54,8 +61,7 @@
     const bad = /(tts|image|embedding|embed|live|audio|aqa|imagen|veo|robotics|computer-use|learnlm|gemma)/i;
     const ms = (body.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/i.test(m.name) && !bad.test(m.name))
       .map((m) => ({ id: String(m.name).replace(/^models\//, ''), label: m.displayName || m.name }));
-    const rank = (id) => (/flash/.test(id) && !/lite/.test(id) ? 0 : /flash/.test(id) ? 1 : 2) * 10 + (/preview|exp/.test(id) ? 5 : 0);
-    return ms.sort((a, b) => rank(a.id) - rank(b.id) || b.id.localeCompare(a.id));
+    return ms.sort((a, b) => modelRank(a.id) - modelRank(b.id) || b.id.localeCompare(a.id));
   }
 
   async function generate(prompt, { json = false, temperature = 0.2, model } = {}) {
@@ -71,7 +77,43 @@
     return { text, model: m, truncated: !!(cand && cand.finishReason === 'MAX_TOKENS') };
   }
 
-  const api = { isKeyShape, BASE, KEY, MODEL, DEFAULT_MODEL, getKey, setKey, hasKey, getModel, setModel, usage, listModels, generate, httpError };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const statusOf = (e) => (e && e.status) || 0;
+
+  /** 모델이 막히면 다음 모델로 자동 대체한다. 404(없음)·429(한도)·503/500(과부하)은 다음 후보로, 400(키)·403(권한)은 즉시 중단.
+   *  503 은 2초 뒤 한 번 더 시도한다. 실패해도 attempts(모델별 결과)를 담아 던지므로 화면에 원인을 남길 수 있다. */
+  async function generateRobust(prompt, { json = false, temperature = 0.2, maxModels = 5, onAttempt, sleepMs = 2000 } = {}) {
+    const attempts = []; const tried = new Set();
+    const note = (a) => { attempts.push(a); if (onAttempt) { try { onAttempt(a, attempts); } catch { /* noop */ } } };
+    let list = [];
+    const order = [getModel()];
+    const fail = (e) => { const err = new Error(e.message); err.attempts = attempts; err.status = e.status; return err; };
+    for (let i = 0; i < order.length && tried.size < maxModels; i++) {
+      const m = order[i]; if (tried.has(m)) continue; tried.add(m);
+      for (let retry = 0; retry < 2; retry++) {
+        try {
+          const r = await generate(prompt, { json, temperature, model: m });
+          note({ model: m, ok: true, status: 200 });
+          if (m !== getModel()) setModel(m); // 성공한 모델을 기억한다
+          return { ...r, attempts };
+        } catch (e) {
+          const st = statusOf(e);
+          if (st === 503 || st === 500) { note({ model: m, ok: false, status: st, msg: '서버 과부하' }); if (retry === 0) { await sleep(sleepMs); continue; } }
+          else note({ model: m, ok: false, status: st, msg: e.message });
+          if (st === 400 || st === 401 || st === 403 || st === 0) throw fail(e); // 키·권한·네트워크 문제는 모델을 바꿔도 소용없다
+          break;
+        }
+      }
+      if (i === order.length - 1 && !list.length) { // 후보가 떨어지면 이 키의 모델 목록에서 보충
+        try { list = await listModels(); } catch (e) { throw fail(Object.assign(new Error(`${attempts.map((a) => `${a.model}:${a.status}`).join(', ')} 모두 실패했고 모델 목록도 읽지 못했습니다.`), { status: statusOf(e) })); }
+        ['gemini-flash-latest', 'gemini-flash-lite-latest', ...list.map((x) => x.id)].forEach((id) => { if (!order.includes(id)) order.push(id); });
+      }
+    }
+    const last = attempts[attempts.length - 1] || {};
+    throw fail(Object.assign(new Error(`사용 가능한 모델을 찾지 못했습니다(시도: ${attempts.map((a) => `${a.model} ${a.status}`).join(' / ')}). 잠시 뒤 다시 하거나 내일 시도하세요.`), { status: last.status }));
+  }
+
+  const api = { modelRank, generateRobust, isKeyShape, BASE, KEY, MODEL, DEFAULT_MODEL, getKey, setKey, hasKey, getModel, setModel, usage, listModels, generate, httpError };
   if (typeof window !== 'undefined') window.AiService = api;
   if (typeof globalThis !== 'undefined') globalThis.AiService = api;
 })();

@@ -100,7 +100,6 @@ expect('docx 다운로드(zip 시그니처 PK)', buf[0] === 0x50 && buf[1] === 0
 console.log('filename:', dl.suggestedFilename());
 expect('docx 본문에 한글 포함', buf.length > 1000);
 // AI 프롬프트 복사(권한이 없으면 안내 토스트) — 크래시 없이 동작
-await page.locator('.cs-ai summary').click(); await page.click('button:has-text("프롬프트 복사")'); await page.waitForTimeout(300);
 // 5) 지정 양식으로 보내기
 await page.click('button:has-text("지정 양식으로 채우기")'); await page.waitForTimeout(800);
 expect('양식 문서 탭으로 이동', await page.locator('.quick-tab.is-active[data-tab="docs"], .quick-tab[data-tab="docs"].active').count() >= 0 && await page.evaluate(() => !!window.__statementForForm && /Python 기반|대부도/.test(window.__statementForForm.text)));

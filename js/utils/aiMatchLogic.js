@@ -33,27 +33,106 @@
 
   function buildEvalPrompt({ company, position, jdText, statementText }) {
     return [
-      '너는 채용 공고와 경력기술서를 비교해 "요구조건 충족 여부"를 판정하는 엄격한 심사자다.',
+      '너는 채용 공고와 경력기술서를 비교하는 엄격한 심사자다. 한국 채용 플랫폼(원티드·사람인·잡코리아 등)에서 복사한 글이라 "이런 분들을 찾고 있어요", "이런 일을 해요", 근무지·복지·급여·전형 절차·회사 소개가 섞여 있을 수 있다.',
       '',
-      '[할 일]',
-      '1) 채용 공고에서 지원자가 충족해야 할 요구조건을 한 줄씩 뽑는다. 최대 25개, 중복·홍보 문구·복리후생은 제외.',
-      '   tier: "must"(자격요건/필수), "duty"(담당업무), "preferred"(우대사항) 중 하나. 공고에 머리말이 없으면 문맥으로 판단한다.',
-      '   kind: "skill"(기술·도구), "experience"(경력 연수·경험), "education"(학력), "cert"(자격증), "domain"(업종·도메인), "other".',
-      '2) 각 요구조건을 아래 경력기술서만 근거로 판정한다. 기술서에 없는 내용은 추측하지 않는다.',
-      '   status: "met"(기술서가 명확히 보여 줌) / "partial"(관련은 있으나 직접적이지 않거나 수준이 불명확) / "missing"(근거 없음).',
-      '   동의어·다른 표현(예: 데이터베이스 설계 = DB 모델링)은 같은 것으로 본다.',
-      '   evidence: 판정 근거가 된 기술서 문장을 글자 그대로 복사한다(met/partial 일 때 필수, missing 이면 빈 문자열). 요약·바꿔쓰기 금지.',
-      '   reason: 한 줄 이유(한국어).',
-      '   suggestion: partial/missing 일 때만. 기술서에 이미 있는 사실을 공고 표현에 맞춰 다시 쓰는 문구 1개. 기술서에 없는 경험·숫자·기술은 절대 만들지 말고, 쓸 사실이 없으면 빈 문자열.',
+      '[1단계: 공고 해석] posting 에 채운다.',
+      ' - education: "필수 요건"인 학력만. 우대(석·박사 우대 등)·회사 소개의 학위 언급은 필수 학력이 아니다. 학력 무관/언급 없음이면 level "none".',
+      '   level 은 "highschool","college2"(전문학사),"bachelor"(대졸·학사),"master","phd","none","unknown" 중 하나. required 는 공고 표현("대졸 이상"), quote 는 근거가 된 공고 문장을 글자 그대로 복사.',
+      ' - experience: 요구 경력 연수(숫자, 없으면 null)와 quote(공고 원문 그대로).',
+      ' - keywords: 이 공고에서 서류 심사 때 강조될 핵심 키워드 8~12개(기술·도구·업무·역량 단어). 근무지·복지·급여 단어 금지.',
+      ' - ignored: 요구조건에서 제외한 문구 유형(예: "근무지", "복리후생")을 짧게.',
+      '',
+      '[2단계: 요구조건 판정] requirements 에 채운다.',
+      ' - 자격요건/담당업무/우대사항에서 지원자가 충족해야 할 조건을 한 줄씩, 최대 25개. 근무지·복리후생·급여·전형 절차·회사 소개·학력·경력 연수(1단계에서 처리)는 넣지 않는다.',
+      ' - tier: "must"(필수), "duty"(담당업무), "preferred"(우대). kind: "skill","experience","education","cert","domain","other".',
+      ' - 아래 경력기술서만 근거로 판정하고 없는 내용은 추측하지 않는다. 동의어·다른 표현은 같은 것으로 본다.',
+      ' - status: "met"(명확히 보여 줌) / "partial"(관련은 있으나 직접적이지 않음) / "missing"(근거 없음).',
+      ' - evidence: 근거가 된 기술서 문장을 글자 그대로 복사(met/partial 필수, missing 이면 ""). 요약·바꿔쓰기 금지.',
+      ' - reason: 한 줄 이유. suggestion: partial/missing 일 때만, 기술서에 이미 있는 사실을 공고 표현에 맞게 다시 쓴 문구 1개. 없는 경험·숫자·기술은 만들지 말고 쓸 사실이 없으면 "".',
       '',
       '[출력] 설명 없이 JSON 한 개만:',
-      '{"requirements":[{"text":"","tier":"must","kind":"skill","status":"met","evidence":"","reason":"","suggestion":""}]}',
+      '{"posting":{"education":{"required":"","level":"none","quote":""},"experience":{"minYears":null,"quote":""},"keywords":[],"ignored":[]},"requirements":[{"text":"","tier":"must","kind":"skill","status":"met","evidence":"","reason":"","suggestion":""}]}',
       '',
       `[지원 회사/직무] ${company || '-'} / ${position || '-'}`,
       '[채용 공고]', String(jdText || '').trim(),
       '',
       '[경력기술서]', String(statementText || '').trim(),
     ].join('\n');
+  }
+
+  const LEVEL_RANK = { highschool: 1, college2: 2, bachelor: 3, master: 4, phd: 5 };
+  const LEVEL_LABEL = { none: '학력 무관/언급 없음', unknown: '확인 필요', highschool: '고졸 이상', college2: '전문학사 이상', bachelor: '대졸(학사) 이상', master: '석사 이상', phd: '박사 이상' };
+
+  /** 공고 해석 정리: 인용문이 공고 원문에 실제로 있는지 앱이 검증한다. */
+  function normalizePosting(raw, jdText) {
+    const p = raw && raw.posting ? raw.posting : {}; const jd = norm(jdText);
+    const q = (t) => { const n = norm(t); return n.length >= 3 && jd.includes(n); };
+    const e = p.education || {}; const x = p.experience || {};
+    const level = LEVEL_RANK[e.level] ? e.level : (e.level === 'none' ? 'none' : 'unknown');
+    const yrs = Number(x.minYears); const minYears = Number.isFinite(yrs) && yrs > 0 && yrs < 40 ? yrs : null;
+    return {
+      education: { level, required: String(e.required || '').trim(), quote: String(e.quote || '').trim(), verified: q(e.quote) },
+      experience: { minYears, quote: String(x.quote || '').trim(), verified: minYears == null ? true : q(x.quote) },
+      keywords: [...new Set((Array.isArray(p.keywords) ? p.keywords : []).map((k) => String(k || '').trim()).filter((k) => k && k.length <= 30))].slice(0, 14),
+      ignored: (Array.isArray(p.ignored) ? p.ignored : []).map((k) => String(k || '').trim()).filter(Boolean).slice(0, 8),
+    };
+  }
+
+  /** 학력·경력 연수는 AI 추측이 아니라 "내 경력 기록"으로 앱이 직접 판정한다. override 는 사용자가 해석 카드에서 고친 값. */
+  function hardConditions(posting, { eduMax = 0, eduText = '', months = 0, override = {} } = {}) {
+    const items = []; if (!posting) return items;
+    const level = override.eduLevel !== undefined ? override.eduLevel : (posting.education.verified ? posting.education.level : 'unknown');
+    const need = LEVEL_RANK[level] || 0;
+    if (need) {
+      items.push({ id: 'hard-edu', text: `학력: ${LEVEL_LABEL[level]}`, tier: 'must', kind: 'education', hard: true, status: eduMax >= need ? 'met' : 'missing', evidence: eduText || '', verified: true, reason: eduMax >= need ? '학력 기록이 요건을 충족' : (eduMax ? '학력 기록의 최고 학력이 요건보다 낮음' : '학력 기록이 없음 — 학력 탭을 확인하세요'), suggestion: '' });
+    }
+    const min = override.minYears !== undefined ? override.minYears : (posting.experience.verified ? posting.experience.minYears : null);
+    if (min) {
+      const have = Math.round((months / 12) * 10) / 10;
+      const st = have >= min ? 'met' : have >= min * 0.8 ? 'partial' : 'missing';
+      items.push({ id: 'hard-exp', text: `경력 ${min}년 이상`, tier: 'must', kind: 'experience', hard: true, status: st, evidence: `경력 기록 합계 ${have}년(겹치는 기간 제외)`, verified: true, reason: st === 'met' ? '요구 연수 충족' : `요구 ${min}년 대비 ${have}년`, suggestion: '' });
+    }
+    return items;
+  }
+
+  function buildPolishPrompt({ company, position, jdText, statementText, keywords = [], instruction = '', gaps = [], evidence = [] }) {
+    const gap = gaps.length ? gaps.map((g) => `- ${g.text} (${g.status === 'missing' ? '기술서에 근거 없음 — 쓰지 말고 "보완 필요"에만 적기' : '부분 충족 — 기술서에 이미 있는 사실로만 표현 보강'})`).join('\n') : '- (없음)';
+    const ev = evidence.length ? evidence.map((e) => `- [${e.source}] ${e.sentence}`).join('\n') : '- (없음)';
+    return [
+      '당신은 한국 채용 서류를 다듬는 전문 편집자입니다. 아래 "내 경력기술서" 전체를 "채용 공고"에 맞게 다듬어 주세요.',
+      '',
+      '[반드시 지킬 규칙]',
+      '1. 내 경력기술서와 "내 경력 근거"에 없는 경험·수치·기술·자격·회사·기간을 절대 만들지 마세요. 근거 없는 항목은 쓰지 말고 마지막 "보완 필요:" 한 줄에만 적으세요.',
+      '2. 사실(회사명, 기간, 직책, 수치)은 바꾸지 마세요. 표현·순서·강조만 공고에 맞게 조정하세요.',
+      '3. 근무지·복리후생·급여·전형 절차·회사 소개는 경력기술서와 무관하니 반영하지 마세요.',
+      '4. 성과는 결과 중심의 간결한 문장으로, 항목은 "•"로 시작하는 불릿으로 쓰세요. 전체 구조(회사별 블록)는 유지하세요.',
+      '5. 출력은 경력기술서 본문만(설명·머리말 없이). 마지막에 "보완 필요:" 한 줄만 덧붙이세요.',
+      '',
+      `[지원] ${company || '(회사명)'} / ${position || '(직무)'}`,
+      keywords.length ? `[부각할 키워드 — 내 사실과 연결될 때만 자연스럽게 사용] ${keywords.join(', ')}` : '',
+      instruction.trim() ? `[추가 지시]\n${instruction.trim()}` : '',
+      '',
+      '[채용 공고]', jdText || '(공고 없음)',
+      '',
+      '[내 경력기술서]', statementText || '(비어 있음)',
+      '',
+      '[공고 대비 부족하거나 약한 조건]', gap,
+      '',
+      '[내 경력 근거(기술서에 반영해도 되는 사실)]', ev,
+    ].filter((x) => x !== '').join('\n');
+  }
+
+  /** 버전에 함께 저장할 평가 스냅샷(점수·공고 해석·조건별 판정). */
+  function snapshot(ai, extra = {}) {
+    if (!ai) return null;
+    return { mode: 'ai', score: ai.score, capped: !!ai.capped, mustMissing: ai.mustMissing, model: ai.model, at: ai.at,
+      must: `${ai.byTier.must.met}/${ai.byTier.must.total}`, posting: ai.posting || null,
+      items: (ai.items || []).map((i) => ({ text: i.text, tier: i.tier, kind: i.kind, status: i.status, evidence: i.evidence, reason: i.reason, suggestion: i.suggestion || '', verified: i.verified !== false, hard: !!i.hard })), ...extra };
+  }
+  /** 저장된 버전들의 정밀 점수 추이. */
+  function trend(versions) {
+    return (versions || []).filter((v) => !v.deleted_at && v.match_score && v.match_score.mode === 'ai' && typeof v.match_score.score === 'number')
+      .sort((a, b) => a.version_no - b.version_no).map((v) => ({ no: v.version_no, score: v.match_score.score }));
   }
 
   function parseJson(text) {
@@ -128,7 +207,7 @@
   }
   const quickHash = (s) => { let h = 5381; const t = String(s || ''); for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return String(h >>> 0); };
 
-  const api = { TIER_W, TIER_LABEL, KIND_LABEL, CAP_WHEN_MUST_MISSING, redact, buildEvalPrompt, parseJson, normalizeEval, scoreEval, newFacts, splitPolish, quickHash, hashText };
+  const api = { LEVEL_RANK, LEVEL_LABEL, normalizePosting, hardConditions, buildPolishPrompt, snapshot, trend, TIER_W, TIER_LABEL, KIND_LABEL, CAP_WHEN_MUST_MISSING, redact, buildEvalPrompt, parseJson, normalizeEval, scoreEval, newFacts, splitPolish, quickHash, hashText };
   if (typeof window !== 'undefined') window.AiMatch = api;
   if (typeof globalThis !== 'undefined') globalThis.AiMatch = api;
 })();

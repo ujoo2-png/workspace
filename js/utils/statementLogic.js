@@ -62,9 +62,9 @@
 
   const HEADINGS = [
     { sec: 'preferred', re: /(우대\s*사항|우대|preferred|nice\s*to\s*have|plus)/i },
-    { sec: 'required', re: /(자격\s*요건|지원\s*자격|필수\s*(요건|사항|조건)?|자격\s*조건|requirements?|qualifications?|must\s*have)/i },
-    { sec: 'duties', re: /(담당\s*업무|주요\s*업무|업무\s*내용|수행\s*업무|하시게\s*될\s*일|하는\s*일|직무\s*내용|responsibilit|what\s*you)/i },
-    { sec: 'conditions', re: /(채용\s*조건|근무\s*조건|근무\s*형태|근무\s*지|전형\s*절차|전형|처우|복리\s*후생|급여|채용\s*절차|접수|모집\s*기간)/i },
+    { sec: 'required', re: /(자격\s*요건|지원\s*자격|필수\s*(요건|사항|조건)?|자격\s*조건|이런\s*분(들)?(을|이|은)?\s*(찾|원)|requirements?|qualifications?|must\s*have)/i },
+    { sec: 'duties', re: /(이런\s*일(을|이)?|함께\s*할\s*일|합류\s*하면|담당\s*업무|주요\s*업무|업무\s*내용|수행\s*업무|하시게\s*될\s*일|하는\s*일|직무\s*내용|responsibilit|what\s*you)/i },
+    { sec: 'conditions', re: /(회사\s*소개|기업\s*정보|이런\s*(혜택|복지|환경|곳)|혜택|복지|근무\s*환경|채용\s*조건|근무\s*조건|근무\s*형태|근무\s*지|전형\s*절차|전형|처우|복리\s*후생|급여|채용\s*절차|접수|모집\s*기간)/i },
   ];
 
   /** 공고 원문을 섹션별 줄로 나눈다. 머리말이 하나도 없으면 전체를 자격요건으로 본다. */
@@ -75,7 +75,8 @@
     for (const raw of lines) {
       const line = raw.replace(/^[\s\-•·▶▷■□●○◆◇*※\d.)]+/, '').trim();
       const short = line.length <= 24 || /[:：]\s*$/.test(raw);
-      const head = short ? HEADINGS.find((h) => h.re.test(line)) : null;
+      // 짧은 줄이라도 "학사 이상 (석·박사 우대)" 같은 내용 줄을 머리말로 오인하지 않게, 머리말 단어가 줄의 절반 이상이거나 콜론으로 끝날 때만 머리말로 본다.
+      const head = short ? HEADINGS.find((h) => { const m = h.re.exec(line); return m && (m[0].length >= line.length * 0.45 || /[:：]\s*$/.test(raw) || m.index === 0); }) : null;
       if (head) {
         sawHeading = true; cur = head.sec;
         const rest = line.split(/[:：]/).slice(1).join(':').trim();
@@ -92,12 +93,28 @@
 
   const LEVELS = [['박사', 5], ['석사', 4], ['학사', 3], ['대졸', 3], ['4년제', 3], ['전문학사', 2], ['초대졸', 2], ['전문대', 2], ['고졸', 1]];
 
+  // 근무지·복리후생·전형 절차·회사 소개 줄은 "요구조건"이 아니다(예: 금천구, 상여금, 가산디지털단지가 보완 필요로 나오던 문제).
+  const NOISE_LINE = /(근무지|근무\s*지역|근무\s*장소|근무\s*시간|위치|주소|복리|복지|상여|급여|연봉|주거|식대|휴가|교통비|4대\s*보험|퇴직|전형|서류|면접|제출|접수|마감|회사\s*소개|좋아요|지하철|출근|홈페이지|문의)/;
+  const EDU_WORDS = [['박사', 5], ['석사', 4], ['전문학사', 2], ['초대졸', 2], ['전문대', 2], ['학사', 3], ['대졸', 3], ['4년제', 3], ['고졸', 1]];
+  /** 학력 요구: 필수/담당업무 줄 중 "학력·학위·졸업" 줄만 보고, "우대" 뒤 문구는 버린다. 여러 학위가 나열되면 가장 낮은 것(예: 학사 또는 석사 → 학사). */
+  function detectEducation(sections) {
+    for (const line of [...sections.required, ...sections.duties]) {
+      if (!/(학력|학위|졸업|대졸|학사|석사|박사)/.test(line)) continue;
+      const head = line.split(/우대/)[0];
+      if (/무관/.test(head)) return { level: null, label: '', line };
+      const lv = EDU_WORDS.filter(([w]) => head.includes(w)).map(([, v]) => v);
+      if (lv.length) { const min = Math.min(...lv); const lab = EDU_WORDS.find(([w, v]) => v === min && head.includes(w))[0]; return { level: min, label: lab, line }; }
+    }
+    return { level: null, label: '', line: '' };
+  }
+
   /** 공고 분석 → 평가할 항목들. */
   function analyzeJd(text) {
     const { sections, sawHeading } = splitJd(text);
     const terms = new Map(); // term → { weight, section, freq }
     for (const sec of ['required', 'duties', 'preferred']) {
       for (const line of sections[sec]) {
+        if (NOISE_LINE.test(line)) continue;
         for (const t of tokensOf(line)) {
           const w = SECTION_WEIGHT[sec];
           const prev = terms.get(t);
@@ -111,9 +128,8 @@
     const all = String(text || '');
     const my = /(?:경력|경험)\s*(\d{1,2})\s*년\s*(?:이상|↑)?|(\d{1,2})\s*년\s*이상/.exec(all);
     const requiredYears = my ? Number(my[1] || my[2]) : (/신입/.test(all) && !my ? 0 : null);
-    let eduLevel = null; let eduLabel = '';
-    for (const [lab, lv] of LEVELS) if (all.includes(lab) && (eduLevel === null || lv > eduLevel)) { eduLevel = lv; eduLabel = lab; }
-    return { terms: list, requiredYears, eduLevel, eduLabel, sections, sawHeading };
+    const ed = detectEducation(sections);
+    return { terms: list, requiredYears, eduLevel: ed.level, eduLabel: ed.label, eduLine: ed.line, sections, sawHeading };
   }
 
   function eduRank(text) {

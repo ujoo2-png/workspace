@@ -189,3 +189,17 @@ body.cd-dragging { cursor: col-resize; user-select: none; }
 .cs-req__ev { font-size: 12px; font-style: italic; }
 .cs-req__sg { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12px; margin-top: 4px; }
 .cs-trash { margin-left: auto; }
+
+/* ===== v7.41.0 ===== */
+.cs-probe { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; font-size: 12px; }
+.cs-probe__row { display: flex; gap: 8px; align-items: center; padding: 3px 8px; border-radius: 6px; background: rgba(120,120,120,.08); }
+.cs-probe__row.is-bad { background: rgba(220,38,38,.08); } .cs-probe__row.is-ok { background: rgba(22,163,74,.1); }
+.cs-log { margin: 8px 0; padding: 8px 10px; border-radius: 8px; font-size: 13px; background: rgba(120,120,120,.08); }
+.cs-log--error { background: rgba(220,38,38,.1); border: 1px solid rgba(220,38,38,.35); } .cs-log--ok { background: rgba(22,163,74,.1); } .cs-log--run { background: rgba(37,99,235,.1); }
+.cs-conn-wrap { margin: 8px 0; padding: 8px 10px; border: 1px dashed rgba(120,120,120,.4); border-radius: 8px; }
+.cs-posting { margin: 10px 0; padding: 8px 10px; border-radius: 10px; background: rgba(120,120,120,.06); }
+.cs-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+@media (max-width: 700px) { .cs-grid2 { grid-template-columns: 1fr; } }
+.cs-kw { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(120,120,120,.45); background: transparent; cursor: pointer; color: inherit; }
+.cs-kw.is-on { background: #2563eb; color: #fff; border-color: #2563eb; }
+.cs-ex { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
