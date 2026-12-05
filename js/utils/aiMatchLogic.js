@@ -31,7 +31,7 @@
     return { text: t, counts, total: Object.values(counts).reduce((a, b) => a + b, 0) };
   }
 
-  function buildEvalPrompt({ company, position, jdText, statementText }) {
+  function buildEvalPrompt({ company, position, jdText, statementText, reference = '' }) {
     return [
       '너는 채용 공고와 경력기술서를 비교하는 엄격한 심사자다. 한국 채용 플랫폼(원티드·사람인·잡코리아 등)에서 복사한 글이라 "이런 분들을 찾고 있어요", "이런 일을 해요", 근무지·복지·급여·전형 절차·회사 소개가 섞여 있을 수 있다.',
       '',
@@ -55,9 +55,12 @@
       '',
       `[지원 회사/직무] ${company || '-'} / ${position || '-'}`,
       '[채용 공고]', String(jdText || '').trim(),
+      reference ? '' : null,
+      reference ? '[공고 심층 분석 — 참고용(검증되지 않은 해석)] 요구조건을 해석할 때만 참고하고, status 판정과 evidence 는 반드시 위 공고 원문과 아래 경력기술서만 근거로 하라. 이 분석에만 있는 요구는 requirements 에 넣지 마라.' : null,
+      reference || null,
       '',
       '[경력기술서]', String(statementText || '').trim(),
-    ].join('\n');
+    ].filter((x) => x !== null).join('\n');
   }
 
   const LEVEL_RANK = { highschool: 1, college2: 2, bachelor: 3, master: 4, phd: 5 };
@@ -95,7 +98,7 @@
     return items;
   }
 
-  function buildPolishPrompt({ company, position, jdText, statementText, keywords = [], instruction = '', gaps = [], evidence = [] }) {
+  function buildPolishPrompt({ company, position, jdText, statementText, keywords = [], instruction = '', gaps = [], evidence = [], reference = '' }) {
     const gap = gaps.length ? gaps.map((g) => `- ${g.text} (${g.status === 'missing' ? '기술서에 근거 없음 — 쓰지 말고 "보완 필요"에만 적기' : '부분 충족 — 기술서에 이미 있는 사실로만 표현 보강'})`).join('\n') : '- (없음)';
     const ev = evidence.length ? evidence.map((e) => `- [${e.source}] ${e.sentence}`).join('\n') : '- (없음)';
     return [
@@ -113,6 +116,8 @@
       instruction.trim() ? `[추가 지시]\n${instruction.trim()}` : '',
       '',
       '[채용 공고]', jdText || '(공고 없음)',
+      reference ? '[공고 심층 분석 — 참고용(검증되지 않은 해석). 강조할 방향을 잡는 데만 쓰고, 내 경력기술서에 없는 사실을 만드는 근거로 쓰지 마세요]' : '',
+      reference || '',
       '',
       '[내 경력기술서]', statementText || '(비어 있음)',
       '',

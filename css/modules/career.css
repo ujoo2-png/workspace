@@ -203,3 +203,17 @@ body.cd-dragging { cursor: col-resize; user-select: none; }
 .cs-kw { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(120,120,120,.45); background: transparent; cursor: pointer; color: inherit; }
 .cs-kw.is-on { background: #2563eb; color: #fff; border-color: #2563eb; }
 .cs-ex { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+
+/* v7.42.0 — 채용공고 심층 분석(모드 카드) */
+.cs-deep { border-color: rgba(124,58,237,.4); background: rgba(124,58,237,.05); }
+.cs-modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.cs-mode { border: 1px solid rgba(120,120,120,.35); border-radius: 10px; padding: 8px 10px; background: var(--card-bg, rgba(255,255,255,.03)); text-align: left; }
+.cs-mode.is-on { border-color: #7c3aed; box-shadow: 0 0 0 2px rgba(124,58,237,.25); }
+.cs-mode__pr { font-size: 11px; opacity: .75; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cs-mode__cau { font-size: 11px; margin-top: 4px; color: #b45309; display: none; }
+.cs-mode__cau.is-show { display: block; }
+.cs-mode--add { display: flex; align-items: center; justify-content: center; min-height: 90px; cursor: pointer; border-style: dashed; font-weight: 700; }
+.cs-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.cs-tab { border: 1px solid rgba(120,120,120,.4); border-radius: 999px; padding: 3px 10px; font-size: 12px; background: transparent; color: inherit; cursor: pointer; }
+.cs-tab.is-on { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+.cs-deepres { white-space: pre-wrap; font-size: 13px; line-height: 1.6; max-height: 420px; overflow: auto; padding: 8px 10px; border: 1px solid rgba(120,120,120,.3); border-radius: 8px; }

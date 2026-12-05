@@ -136,9 +136,10 @@
     if (!ed.jd.trim() || !ed.text.trim()) { ed.aiLog = { kind: 'error', at: new Date().toISOString(), text: '채용 공고와 경력기술서를 모두 입력해 주세요.' }; drawAi(); return; }
     const id = identity();
     const rj = AM.redact(ed.jd, id); const rs = AM.redact(ed.text, id);
-    const prompt = AM.buildEvalPrompt({ company: ed.company, position: ed.position, jdText: rj.text, statementText: rs.text });
-    const counts = {}; [rj.counts, rs.counts].forEach((c) => Object.entries(c).forEach(([k, v]) => { counts[k] = (counts[k] || 0) + v; }));
-    if (!(await confirmSend('🎯 정밀 평가 — 전송 내용 확인', `${rj.text}\n\n──── 경력기술서 ────\n${rs.text}`, { counts, total: rj.total + rs.total }))) return;
+    const rr = AM.redact(deepRef(), id);
+    const prompt = AM.buildEvalPrompt({ company: ed.company, position: ed.position, jdText: rj.text, statementText: rs.text, reference: rr.text });
+    const counts = {}; [rj.counts, rs.counts, rr.counts].forEach((c) => Object.entries(c).forEach(([k, v]) => { counts[k] = (counts[k] || 0) + v; }));
+    if (!(await confirmSend('🎯 정밀 평가 — 전송 내용 확인', `${rj.text}${rr.text ? `\n\n──── 공고 심층 분석(선택한 것만, 참고용) ────\n${rr.text}` : ''}\n\n──── 경력기술서 ────\n${rs.text}`, { counts, total: rj.total + rs.total + rr.total }))) return;
     ed.aiBusy = 'eval'; ed.aiLog = { kind: 'run', at: new Date().toISOString(), text: '모델에 요청 중… (최대 1~2분, 막힌 모델은 자동으로 건너뜁니다)', attempts: [] }; drawAi();
     try {
       const r = await window.AiService.generateRobust(prompt, { json: true, temperature: 0, onAttempt: (a, all) => { ed.aiLog = { kind: 'run', at: ed.aiLog.at, text: `시도 중: ${a.model}${a.ok ? ' ✅' : ' ❌ ' + a.status}`, attempts: all.slice() }; drawAi(); } });
@@ -160,7 +161,7 @@
     const id = identity(); const v = aiView();
     const gaps = v ? v.items.filter((i) => i.status !== 'met' && !i.hard).map((i) => ({ text: i.text, status: i.status })) : [];
     const evi = [];
-    const prompt = AM.buildPolishPrompt({ company: ed.company, position: ed.position, jdText: ed.jd, statementText: ed.text, keywords: ed.kwPicked || [], instruction: ed.polishInstr || '', gaps, evidence: evi });
+    const prompt = AM.buildPolishPrompt({ company: ed.company, position: ed.position, jdText: ed.jd, statementText: ed.text, keywords: ed.kwPicked || [], instruction: ed.polishInstr || '', gaps, evidence: evi, reference: deepRef() });
     const rp = AM.redact(prompt, id);
     if (!(await confirmSend('✨ AI 다듬기 — 전송 내용 확인', rp.text, rp))) return;
     ed.aiBusy = 'polish'; ed.aiLog = { kind: 'run', at: new Date().toISOString(), text: '모델에 요청 중…', attempts: [] }; drawAi();
@@ -187,8 +188,8 @@
   function drawAi() { if (aiHostRef && ed) aiHostRef.replaceChildren(aiCard()); }
   function redrawPanelNow() { drawAi(); }
 
-  function logBox() {
-    const g = ed.aiLog; if (!g) return null;
+  function logBox(g = ed.aiLog) {
+    if (!g) return null;
     const rows = (g.attempts || []).map((a) => el('div', { class: `cs-probe__row ${a.ok ? 'is-ok' : 'is-bad'}` }, [el('span', {}, a.ok ? '✅' : '❌'), el('strong', {}, a.model), el('span', { class: 'text-muted' }, a.ok ? '성공' : ({ 404: '이 키에서 없는 모델', 429: '무료 한도 0/소진', 503: '서버 과부하' }[a.status] || a.msg || `오류 ${a.status}`))]));
     return el('div', { class: `cs-log cs-log--${g.kind}` }, [
       el('div', {}, [el('strong', {}, g.kind === 'error' ? '⚠️ 실패 · ' : g.kind === 'ok' ? '✔ ' : '⏳ '), g.text, el('span', { class: 'text-muted', style: 'font-size:11px; margin-left:8px' }, fmtTime(g.at).slice(11))]),
@@ -218,6 +219,150 @@
     ]);
   }
 
+  // ---------------- v7.42.0: ① 채용공고 심층 분석(모드 카드) ----------------
+  const AMo = window.AiModes; const MODES_KEY = 'workspace:ai:analysisModes';
+  const readModeStore = () => { try { const ss = window.settingsSync; return AMo.parseStore(ss ? ss.get(MODES_KEY) : globalThis.localStorage && globalThis.localStorage.getItem(MODES_KEY)); } catch { return {}; } };
+  const writeModeStore = (o) => { try { const v = JSON.stringify(o); const ss = window.settingsSync; if (ss) ss.set(MODES_KEY, v); else if (globalThis.localStorage) globalThis.localStorage.setItem(MODES_KEY, v); } catch { /* noop */ } };
+  const modeList = () => AMo.resolveModes(readModeStore());
+  let deepHostRef = null;
+  function drawDeep() { if (deepHostRef && ed) deepHostRef.replaceChildren(deepCard()); }
+  const deepStale = () => !!(ed.deepRes && ed.deepRes.hash !== AM.quickHash(ed.jd));
+  /** 정밀 평가·다듬기로 넘길 참고 블록: 사용자가 체크한 구역만, 공고가 바뀌어 낡은 분석은 제외. */
+  function deepRef() { return ed && ed.deepRes && !deepStale() ? AMo.referenceBlock(ed.deepRes.sections, ed.deepRes.pass) : ''; }
+  function refNote() {
+    const r = ed.deepRes; if (!r) return '심층 분석 참고: 없음 (① 심층 분석을 실행하고 넘길 구역을 체크하면 반영됩니다. 점수 판정은 항상 공고 원문 기준입니다)';
+    if (deepStale()) return '⚠️ 심층 분석 후 공고가 바뀌어 이 분석은 넘기지 않습니다. ①에서 다시 실행하세요.';
+    const n = (r.pass || []).length; return n ? `심층 분석 참고: ${r.sections.filter((x) => r.pass.includes(x.id)).map((x) => x.name).join(', ')} (참고용 — 점수 판정은 공고 원문 기준)` : '심층 분석 참고: 넘기도록 체크한 구역이 없습니다(① 카드에서 체크).';
+  }
+  async function persistDeep() { try { if (ed.id || ed.jd.trim()) await saveDraft(false); } catch { /* saveDraft 가 토스트 처리 */ } }
+
+  function openModeEditor(mode) {
+    const isNew = !mode; const m = mode || { id: `c${Date.now().toString(36)}`, name: '', tag: 'extract', prompt: '', caution: '', builtin: false };
+    openModal({ title: isNew ? '＋ 분석 모드 추가' : `모드 편집 — ${m.name}`, width: '680px', contentBuilder(body, close) {
+      const name = el('input', { class: 'nm-input', placeholder: '모드 이름', maxlength: '40' }); name.value = m.name;
+      const tag = el('select', { class: 'nm-input' }, AMo.TAG_ORDER.map((k) => el('option', { value: k }, AMo.TAGS[k].label))); tag.value = m.tag;
+      const hint = el('div', { class: 'text-muted', style: 'font-size:11px' }, AMo.TAGS[m.tag].hint); tag.addEventListener('change', () => { hint.textContent = AMo.TAGS[tag.value].hint; });
+      const pr = el('textarea', { class: 'nm-input', rows: '7', style: 'width:100%', placeholder: '채용 공고만을 분석 대상으로 하는 지시문을 쓰세요. 예) 이 공고의 숨은 요구사항 5가지를 찾아라.' }); pr.value = m.prompt;
+      const cau = el('textarea', { class: 'nm-input', rows: '2', style: 'width:100%', placeholder: '선택 시 카드에 보일 주의 사항(선택)' }); cau.value = m.caution || '';
+      body.append(
+        el('p', { class: 'text-muted', style: 'font-size:12px; margin:0 0 6px' }, '이 지시문은 "공고 원문"과 공통 규칙(공고에 없는 내용은 지어내지 않기, 근무지·복지·급여 제외) 뒤에 한 번의 호출로 엮여 전송됩니다. 내 이력은 보내지 않으니 "내 현재 상황" 같은 표현 대신 "이 공고" 기준으로 쓰세요.'),
+        el('label', { class: 'cs-field' }, [el('span', {}, '이름'), name]),
+        el('label', { class: 'cs-field' }, [el('span', {}, '유형(충돌·중복 판정에 쓰입니다)'), tag, hint]),
+        el('label', { class: 'cs-field' }, [el('span', {}, '프롬프트'), pr]),
+        el('label', { class: 'cs-field' }, [el('span', {}, '주의 사항'), cau]),
+        el('div', { class: 'row', style: 'gap:8px; justify-content:flex-end; margin-top:8px' }, [
+          el('button', { class: 'nm-btn', onclick: close }, '취소'),
+          el('button', { class: 'nm-btn nm-btn--primary', onclick: () => {
+            const nm = name.value.trim(); const pt = pr.value.trim();
+            if (!nm) { toast('모드 이름을 입력하세요.', 'error'); return; } if (pt.length < 10) { toast('프롬프트를 10자 이상 입력하세요.', 'error'); return; }
+            if (modeList().some((x) => x.id !== m.id && x.name === nm)) { toast('같은 이름의 모드가 있습니다.', 'error'); return; }
+            const st = readModeStore(); const val = { name: nm, tag: tag.value, prompt: pt, caution: cau.value.trim() };
+            if (m.builtin) st.overrides = { ...(st.overrides || {}), [m.id]: val };
+            else st.custom = [...(st.custom || []).filter((x) => x.id !== m.id), { id: m.id, ...val }];
+            writeModeStore(st); close(); toast('저장했어요.', 'success'); drawDeep();
+          } }, '저장'),
+        ]),
+      );
+    } });
+  }
+  function deleteMode(m) {
+    if (!confirmDialog(m.builtin ? `기본 모드 "${m.name}"을 목록에서 숨길까요? (아래 "삭제한 기본 모드 복원"으로 되돌릴 수 있습니다)` : `모드 "${m.name}"을 삭제할까요?`)) return;
+    const st = readModeStore();
+    if (m.builtin) st.removed = [...new Set([...(st.removed || []), m.id])]; else st.custom = (st.custom || []).filter((x) => x.id !== m.id);
+    writeModeStore(st); ed.deepSel = (ed.deepSel || []).filter((i) => i !== m.id); drawDeep();
+  }
+
+  async function runDeep(useIds) {
+    if (!hasAi()) { ed.deepLog = { kind: 'error', at: new Date().toISOString(), text: 'Gemini 키가 없습니다. 아래 ② 카드의 "⚙ 연결 설정"에서 키를 저장하고 [연결 테스트]를 눌러 주세요.' }; ed.connOpen = true; drawAi(); drawDeep(); return; }
+    if (!ed.jd.trim()) { ed.deepLog = { kind: 'error', at: new Date().toISOString(), text: '채용 공고를 먼저 붙여넣어 주세요.' }; drawDeep(); return; }
+    const modes = modeList(); const ids = (useIds || ed.deepSel || []).filter((i) => modes.some((m) => m.id === i));
+    const chk = AMo.check(modes, ids);
+    if (!chk.ok) { ed.deepNotice = { text: chk.message, suggestion: chk.suggestion, empty: !!chk.empty }; drawDeep(); return; } // 상충·중복이면 실행하지 않는다
+    ed.deepNotice = null; ed.deepSel = ids;
+    const chosen = ids.map((i) => modes.find((m) => m.id === i));
+    const id = identity(); const rj = AM.redact(ed.jd, id);
+    const rp = AM.redact(AMo.buildPrompt({ company: ed.company, position: ed.position, jdText: rj.text, modes: chosen }), id);
+    if (!(await confirmSend('🔍 공고 심층 분석 — 전송 내용 확인(공고만 전송, 내 이력은 보내지 않음)', rp.text, rp))) return;
+    ed.deepBusy = true; ed.deepLog = { kind: 'run', at: new Date().toISOString(), text: `${chosen.length}개 모드를 한 번에 요청 중… (막힌 모델은 자동으로 건너뜁니다)`, attempts: [] }; drawDeep();
+    try {
+      const r = await window.AiService.generateRobust(rp.text, { temperature: 0.4, onAttempt: (a, all) => { ed.deepLog = { kind: 'run', at: ed.deepLog.at, text: `시도 중: ${a.model}${a.ok ? ' ✅' : ' ❌ ' + a.status}`, attempts: all.slice() }; drawDeep(); } });
+      const sections = AMo.splitSections(r.text, chosen);
+      ed.deepRes = { at: new Date().toISOString(), model: r.model, hash: AM.quickHash(ed.jd), modeIds: ids, sections, pass: [], truncated: !!r.truncated, split: !(sections.length === 1 && sections[0].fallback) };
+      ed.deepTab = sections[0] && sections[0].id; ed.dirty = true;
+      const warn = !ed.deepRes.split && chosen.length > 1 ? ' — 모드별 구역 나누기에 실패해 한 칸에 모았습니다' : '';
+      ed.deepLog = { kind: 'ok', at: new Date().toISOString(), text: `심층 분석 완료 (모델 ${r.model})${warn}. 정밀 평가·다듬기에 넘길 구역을 체크하세요.`, attempts: r.attempts };
+      await persistDeep();
+    } catch (e) { ed.deepLog = { kind: 'error', at: new Date().toISOString(), text: e.message || String(e), attempts: e.attempts }; }
+    ed.deepBusy = false; drawDeep(); drawAi();
+  }
+
+  function deepCard() {
+    const box = el('div', { class: 'cs-aicard cs-deep' });
+    const modes = modeList(); const st = readModeStore(); const sel = (ed.deepSel || []).filter((i) => modes.some((m) => m.id === i)); const selSet = new Set(sel);
+    box.append(el('div', { class: 'row row--between', style: 'align-items:center; gap:8px; flex-wrap:wrap' }, [
+      el('strong', {}, '🔍 ① 채용공고 심층 분석 — 공고만 분석(내 이력은 보내지 않음)'),
+      el('div', { class: 'row', style: 'gap:6px; align-items:center' }, [
+        el('span', { class: 'text-muted', style: 'font-size:12px' }, `선택 ${sel.length}개`),
+        el('button', { class: 'nm-btn nm-btn--primary', disabled: ed.deepBusy || !sel.length ? true : undefined, onclick: () => runDeep() }, ed.deepBusy ? '분석 중…' : '심층 분석 실행'),
+      ]),
+    ]));
+    box.append(el('p', { class: 'text-muted', style: 'font-size:12px; margin:4px 0 6px' }, `흐름: ① 심층 분석 → ② 정밀 평가 → ③ AI 다듬기. 모드를 1~${AMo.MAX_MODES}개 고르면 하나의 글로 엮어 한 번에 호출합니다. 서로 상충·중복되는 조합은 실행하지 않고 권장 조합을 제안합니다.`));
+    const log = logBox(ed.deepLog); if (log) box.append(log);
+    if (ed.deepNotice) {
+      const nt = ed.deepNotice; const byId = new Map(modes.map((m) => [m.id, m]));
+      box.append(el('div', { class: 'cs-banner cs-banner--warn', style: 'display:block' }, [
+        el('strong', {}, nt.empty ? '모드를 선택하세요' : '⛔ 이 조합은 실행하지 않았습니다'),
+        el('div', { style: 'white-space:pre-wrap; margin-top:4px' }, nt.text),
+        nt.suggestion && nt.suggestion.length ? el('div', { style: 'margin-top:6px' }, [`권장 조합: ${nt.suggestion.map((i) => (byId.get(i) || {}).name).join(' + ')}`]) : null,
+        el('div', { class: 'row', style: 'gap:6px; margin-top:6px' }, [
+          nt.suggestion && nt.suggestion.length ? el('button', { class: 'nm-btn nm-btn--primary', onclick: () => { ed.deepSel = nt.suggestion.slice(); ed.deepNotice = null; drawDeep(); runDeep(nt.suggestion); } }, '권장 조합으로 실행') : null,
+          el('button', { class: 'nm-btn', onclick: () => { ed.deepNotice = null; drawDeep(); } }, '닫기(직접 다시 고르기)'),
+        ]),
+      ]));
+    }
+    const grid = el('div', { class: 'cs-modes' }, modes.map((m) => {
+      const on = selSet.has(m.id);
+      return el('div', { class: `cs-mode ${on ? 'is-on' : ''}`, 'data-mode': m.id }, [
+        el('div', { class: 'row row--between', style: 'align-items:flex-start; gap:4px' }, [el('strong', { style: 'font-size:13px' }, m.name), el('span', { class: 'cs-chip', title: AMo.TAGS[m.tag].hint }, AMo.TAGS[m.tag].label)]),
+        el('div', { class: 'cs-mode__pr', title: m.prompt }, m.prompt),
+        m.caution ? el('div', { class: `cs-mode__cau ${on ? 'is-show' : ''}` }, `⚠ ${m.caution}`) : null,
+        el('div', { class: 'row', style: 'gap:4px; margin-top:6px; flex-wrap:wrap' }, [
+          el('button', { class: `nm-btn ${on ? 'nm-btn--primary' : ''}`, onclick: () => { ed.deepSel = on ? sel.filter((i) => i !== m.id) : [...sel, m.id]; ed.deepNotice = null; drawDeep(); } }, on ? '✓ 선택됨' : '선택'),
+          el('button', { class: 'nm-btn', onclick: () => openModeEditor(m) }, '편집'),
+          m.builtin && m.edited ? el('button', { class: 'nm-btn', title: '기본 프롬프트로 되돌립니다', onclick: () => { const s2 = readModeStore(); const o = { ...(s2.overrides || {}) }; delete o[m.id]; s2.overrides = o; writeModeStore(s2); drawDeep(); } }, '기본값') : null,
+          el('button', { class: 'nm-btn nm-btn--danger', onclick: () => deleteMode(m) }, '삭제'),
+        ]),
+      ]);
+    }));
+    grid.append(el('button', { class: 'cs-mode cs-mode--add', onclick: () => openModeEditor(null) }, '＋ 모드 추가'));
+    box.append(grid);
+    const removed = (st.removed || []).length;
+    if (removed) box.append(el('div', { style: 'margin-top:6px' }, el('button', { class: 'nm-btn', onclick: () => { const s2 = readModeStore(); s2.removed = []; writeModeStore(s2); drawDeep(); } }, `삭제한 기본 모드 복원 (${removed}개)`)));
+    const cautions = sel.map((i) => modes.find((m) => m.id === i)).filter((m) => m && m.caution);
+    if (cautions.length) box.append(el('div', { class: 'cs-banner', style: 'display:block; margin-top:8px' }, [el('strong', {}, '선택한 모드 주의 사항'), ...cautions.map((m) => el('div', { style: 'font-size:12px; margin-top:2px' }, `• ${m.name}: ${m.caution}`))]));
+
+    const res = ed.deepRes;
+    if (res && res.sections && res.sections.length) {
+      const tab = res.sections.find((x) => x.id === ed.deepTab) || res.sections[0];
+      box.append(el('div', { style: 'margin-top:10px' }, [
+        el('div', { class: 'row row--between', style: 'align-items:center; gap:6px; flex-wrap:wrap' }, [
+          el('strong', {}, `분석 결과 (${fmtTime(res.at)} · ${res.model})`),
+          el('div', { class: 'row', style: 'gap:6px' }, [
+            el('button', { class: 'nm-btn', onclick: () => { const all = (res.pass || []).length === res.sections.length; res.pass = all ? [] : res.sections.map((x) => x.id); ed.dirty = true; persistDeep(); drawDeep(); drawAi(); } }, '전체 넘기기 선택/해제'),
+            el('button', { class: 'nm-btn', onclick: async () => { try { await navigator.clipboard.writeText(res.sections.map((x) => `■ ${x.name}\n${x.text}`).join('\n\n')); toast('복사했어요.', 'success'); } catch { toast('복사하지 못했습니다.', 'error'); } } }, '📋 복사'),
+          ]),
+        ]),
+        deepStale() ? el('div', { class: 'cs-warn', style: 'font-size:12px' }, '⚠️ 분석 후 공고가 바뀌었습니다. 이 분석은 정밀 평가·다듬기에 넘기지 않습니다. 다시 실행하세요.') : null,
+        res.truncated ? el('div', { class: 'cs-warn', style: 'font-size:12px' }, '응답이 길이 제한으로 잘렸을 수 있습니다. 모드를 줄여 다시 실행해 보세요.') : null,
+        el('div', { class: 'cs-tabs' }, res.sections.map((x) => el('button', { class: `cs-tab ${x.id === tab.id ? 'is-on' : ''}`, onclick: () => { ed.deepTab = x.id; drawDeep(); } }, `${(res.pass || []).includes(x.id) ? '✔ ' : ''}${x.name}`))),
+        el('label', { class: 'cs-inline', style: 'margin:6px 0' }, [(() => { const c = el('input', { type: 'checkbox' }); c.checked = (res.pass || []).includes(tab.id); c.addEventListener('change', () => { const s2 = new Set(res.pass || []); if (c.checked) s2.add(tab.id); else s2.delete(tab.id); res.pass = [...s2]; ed.dirty = true; persistDeep(); drawDeep(); drawAi(); }); return c; })(), ' 이 결과를 정밀 평가·AI 다듬기에 참고로 넘기기 (체크한 구역만 전송됩니다)']),
+        el('div', { class: 'cs-deepres' }, tab.text),
+        el('p', { class: 'text-muted', style: 'font-size:11px; margin:4px 0 0' }, '※ AI 의 해석이라 틀릴 수 있습니다. 넘긴 결과는 "참고용"으로만 쓰이며 정밀 평가의 충족/미충족 판정과 점수는 공고 원문과 내 기술서만 근거로 합니다.'),
+      ]));
+    }
+    return box;
+  }
+
   function aiCard() {
     const S = window.AiService; const box = el('div', { class: 'cs-aicard' });
     const v = aiView();
@@ -230,9 +375,10 @@
 
     // ① 정밀 평가
     box.append(el('div', { class: 'row row--between', style: 'margin-top:10px; align-items:center' }, [
-      el('strong', {}, '① 정밀 평가 — 공고 조건 vs 내 경력기술서'),
+      el('strong', {}, '② 정밀 평가 — 공고 조건 vs 내 경력기술서'),
       el('button', { class: 'nm-btn nm-btn--primary', disabled: ed.aiBusy ? true : undefined, onclick: runAiEval }, ed.aiBusy === 'eval' ? '평가 중…' : (v ? '다시 평가' : '정밀 평가 실행')),
     ]));
+    box.append(el('div', { class: 'text-muted', style: 'font-size:12px; margin-top:4px' }, refNote()));
     if (!v) {
       box.append(el('p', { class: 'text-muted', style: 'font-size:12px; margin:4px 0 0' }, '공고를 AI 가 해석해(필수/담당/우대·학력·경력 연수, 근무지·복지는 제외) 조건별로 내 기술서가 충족하는지 근거 문장과 함께 보여 줍니다. 결과는 이 자리에 표시되고 [저장]하면 버전에 함께 보관됩니다.'));
     } else {
@@ -263,9 +409,10 @@
 
     // ② 다듬기
     box.append(el('div', { class: 'row row--between', style: 'margin-top:12px; align-items:center' }, [
-      el('strong', {}, '② AI 다듬기 — 전체 문장을 공고에 맞게'),
+      el('strong', {}, '③ AI 다듬기 — 전체 문장을 공고에 맞게'),
       el('button', { class: 'nm-btn nm-btn--primary', disabled: ed.aiBusy ? true : undefined, onclick: runAiPolish }, ed.aiBusy === 'polish' ? '다듬는 중…' : '다듬기 실행'),
     ]));
+    box.append(el('div', { class: 'text-muted', style: 'font-size:12px; margin-top:4px' }, refNote()));
     const cands = [...new Set([...(v ? v.posting.keywords : []), ...(ed.kwExtra || [])])];
     const picked = new Set(ed.kwPicked || []);
     box.append(el('div', { class: 'text-muted', style: 'font-size:12px; margin:6px 0 2px' }, cands.length ? '부각할 키워드(눌러서 선택/해제 · 내 사실과 연결될 때만 쓰입니다)' : '부각할 키워드: 정밀 평가를 실행하면 공고에서 뽑은 후보가 나타납니다. 직접 추가도 됩니다.'));
@@ -300,6 +447,7 @@
     title: ed.kind === 'base' ? '기준 경력기술서' : (`${ed.company} ${ed.position}`.trim() || '새 지원 건'),
     company_name: ed.company.trim() || null, position_title: ed.position.trim() || null, deadline: ed.deadline || null,
     status: ed.status, job_url: ed.jobUrl.trim() || null, jd_text: ed.jd, kind: ed.kind, source_note: ed.sourceNote || null,
+    baseline_score: ed.kind === 'application' && ed.deepRes ? { deep: ed.deepRes } : {}, // v7.42.0 — 공고 심층 분석 결과(지원 건에 함께 보관)
   });
   async function ensureRow() {
     if (ed.id) return ed.id;
@@ -337,7 +485,7 @@
 
   // ---------------- 열기 ----------------
   function blank(kind) {
-    return { id: null, kind, company: '', position: '', deadline: '', status: 'writing', jobUrl: '', jd: '', text: '', note: '', dirty: false, draftAt: null, sourceNote: '', loadedFrom: null, fromDraft: false };
+    return { id: null, kind, company: '', position: '', deadline: '', status: 'writing', jobUrl: '', jd: '', text: '', note: '', dirty: false, draftAt: null, sourceNote: '', loadedFrom: null, fromDraft: false, deepRes: null, deepSel: [] };
   }
   function openNew(kind) {
     ed = blank(kind);
@@ -350,6 +498,7 @@
     const { latest } = SV.firstLatest(versionsOf(id));
     const useDraft = r.draft_text && (!latest || r.draft_text !== latest.body);
     ed = { id: r.id, kind: r.kind || 'application', company: r.company_name || '', position: r.position_title || '', deadline: r.deadline || '', status: r.status || 'writing', jobUrl: r.job_url || '', jd: r.jd_text || '', text: useDraft ? r.draft_text : (latest ? latest.body : (r.statement_text || '')), note: '', dirty: false, draftAt: useDraft ? r.draft_at : null, sourceNote: r.source_note || '', loadedFrom: null, fromDraft: !!useDraft };
+    const dp = r.baseline_score && r.baseline_score.deep; if (dp && Array.isArray(dp.sections)) { ed.deepRes = dp; ed.deepSel = (dp.modeIds || []).slice(); ed.deepTab = dp.sections[0] && dp.sections[0].id; } else { ed.deepRes = null; ed.deepSel = []; }
     const snap = latest && latest.match_score && latest.match_score.mode === 'ai' && Array.isArray(latest.match_score.items) ? latest.match_score : null;
     if (snap) ed.ai = { llmItems: snap.items.filter((i) => !i.hard).map((i) => ({ ...i, verified: i.verified !== false })), posting: snap.posting, model: snap.model, at: snap.at, hash: snap.hash || '' };
     if (ed.ai && ed.ai.posting && ed.ai.posting.keywords && ed.ai.posting.keywords.length) ed.kwPicked = ed.ai.posting.keywords.slice(0, 5);
@@ -629,17 +778,18 @@
     const stBox = el('textarea', { class: 'nm-input cs-ta cs-ta--main', rows: '18', placeholder: '경력기술서를 작성하세요.' }); stBox.value = ed.text;
     const panelHost = el('div', { class: 'cs-panel-host' }); // 키워드 점검(AI 키 없을 때만)
     const aiHost = el('div', { class: 'cs-ai-host' }); aiHostRef = aiHost;
+    const deepHost = el('div', { class: 'cs-deep-host' }); deepHostRef = deepHost;
     let t = null; const redrawPanel = () => { if (hasAi()) panelHost.replaceChildren(); else panelHost.replaceChildren(scorePanel(compute())); }; kwRedraw = redrawPanel;
     const refresh = () => { clearTimeout(t); t = setTimeout(() => { const keep = document.activeElement; redrawPanel(); if (keep && keep.focus && document.contains(keep)) keep.focus(); }, 250); };
     jdBox.addEventListener('input', () => { ed.jd = jdBox.value; ed.dirty = true; refreshHeader(); refresh(); scheduleAuto(); });
     stBox.addEventListener('input', () => { ed.text = stBox.value; ed.dirty = true; refreshHeader(); refresh(); scheduleAuto(); });
-    redrawPanel(); drawAi();
+    redrawPanel(); drawAi(); if (!isBase) drawDeep();
     const memo = el('input', { class: 'nm-input', placeholder: '이번 저장의 변경 메모(선택) — 예: 공고의 Python 경험 강조' }); memo.value = ed.note; memo.addEventListener('input', () => { ed.note = memo.value; });
     wrap.append(el('div', { class: 'cs-cols' }, [
       el('div', {}, [
-        isBase ? null : el('h4', { style: 'margin:0 0 6px' }, '① 채용 공고'), isBase ? null : jdBox,
+        isBase ? null : el('h4', { style: 'margin:0 0 6px' }, '채용 공고 (원문 붙여넣기)'), isBase ? null : jdBox,
         el('div', { class: 'row', style: 'gap:6px; flex-wrap:wrap; margin:12px 0 6px; align-items:center' }, [
-          el('h4', { style: 'margin:0' }, isBase ? '경력기술서(기준본)' : '② 경력기술서'),
+          el('h4', { style: 'margin:0' }, isBase ? '경력기술서(기준본)' : '경력기술서'),
           isBase
             ? el('button', { class: 'nm-btn', title: '내 경력 탭의 기록으로 새 초안을 만듭니다(기준본을 처음 만들거나 경력이 바뀌었을 때)', onclick: () => { const d = SL.buildDraft(appState.career.experiences, { CL, todayIso: todayISO() }); if (!d) { toast('먼저 "경력" 탭에 경력을 등록해 주세요.', 'error'); return; } if (ed.text.trim() && !confirmDialog('현재 내용을 경력 기록 기반 새 초안으로 바꿀까요? (저장하기 전에는 기존 버전이 그대로 남습니다)')) return; ed.text = d; ed.dirty = true; scheduleAuto(); redrawEditor(); } }, '📥 경력 기록으로 초안 만들기')
             : el('button', { class: 'nm-btn', title: '기준 경력기술서의 최신 저장 버전 본문을 가져옵니다', onclick: () => { const bl = baseLatest(); if (!bl) { toast('기준 경력기술서가 아직 없습니다. "📌 기준 경력기술서"에서 먼저 만들어 저장해 주세요.', 'error'); return; } if (ed.text.trim() && ed.text !== bl.body && !confirmDialog(`현재 내용을 기준 경력기술서 최신본(V${bl.version_no})으로 바꿀까요? (저장하기 전에는 기존 버전이 그대로 남습니다)`)) return; ed.text = bl.body; ed.sourceNote = `기준본 V${bl.version_no}에서 다시 불러옴`; ed.dirty = true; scheduleAuto(); redrawEditor(); toast(`기준 경력기술서 최신본(V${bl.version_no})을 불러왔어요.`, 'success'); } }, `📌 기준 경력기술서 최신본 불러오기${baseLatest() ? ` (V${baseLatest().version_no})` : ''}`),
@@ -649,7 +799,7 @@
         el('div', { style: 'margin-top:6px' }, memo),
         isBase ? null : el('div', { class: 'cs-vers-host', style: 'margin-top:14px' }, versionsPanel()),
       ]),
-      isBase ? el('div', {}, [el('div', { class: 'cs-banner' }, '기준본은 채용 공고 없이 작성합니다. 지원 건에서 공고를 붙여넣으면 이 기준본과의 매칭도가 계산됩니다.'), el('div', { class: 'cs-vers-host', style: 'margin-top:10px' }, versionsPanel())]) : el('div', {}, [aiHost, panelHost]),
+      isBase ? el('div', {}, [el('div', { class: 'cs-banner' }, '기준본은 채용 공고 없이 작성합니다. 지원 건에서 공고를 붙여넣으면 이 기준본과의 매칭도가 계산됩니다.'), el('div', { class: 'cs-vers-host', style: 'margin-top:10px' }, versionsPanel())]) : el('div', {}, [deepHost, aiHost, panelHost]),
     ]));
     setTimeout(refreshHeader, 0);
     return wrap;
