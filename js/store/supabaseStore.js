@@ -217,6 +217,16 @@
       return data;
     }
 
+    /** v7.40.0: 소프트 삭제된 행만(복구 화면용). */
+    async listDeleted(table, { where } = {}) {
+      const client = await this._ensureClient();
+      let q = client.from(table).select('*').not('deleted_at', 'is', null);
+      if (where) for (const [k, v] of Object.entries(where)) q = q.eq(k, v);
+      const { data, error } = await q;
+      if (error) throw error;
+      return data;
+    }
+
     async get(table, id) {
       const client = await this._ensureClient();
       const { data, error } = await client.from(table).select('*').eq('id', id).maybeSingle();

@@ -231,6 +231,12 @@
 
     async usageStats() { return null; } // 로컬 모드에는 서버가 없다
 
+    async listDeleted(table, { where } = {}) {
+      let rows = this._table(table).filter((r) => r.deleted_at);
+      if (where) rows = rows.filter((r) => Object.entries(where).every(([k, v]) => r[k] === v));
+      return rows.map((r) => ({ ...r }));
+    }
+
     async list(table, { where, orderBy, ascending = true, columns } = {}) {
       // v7.39.0: 버전 표는 삭제된 행도 돌려준다(Supabase 와 동일 — 화면에서 "삭제된 버전 보기/복원")
       let rows = this._table(table).filter((r) => table === 'career_statement_versions' || !r.deleted_at);

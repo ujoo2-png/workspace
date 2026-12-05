@@ -150,6 +150,7 @@
       for (const key of Object.keys(CAREER_TABLES)) this.career[key] = [];
       // v7.22.0: 양식 문서 목록 / 기본 인적사항(1행) — 0025 마이그레이션 전에는 빈 값
       this.careerDocuments = [];
+      this.loadFailures = {}; // v7.40.0 — 목록 읽기에 실패한 테이블 {이름: 메시지}
       this.careerStatements = [];
       this.careerStatementVersions = [];
       this.careerBasicRows = [];
@@ -160,6 +161,16 @@
       this.dispatchEvent(new CustomEvent(name, { detail }));
     }
 
+    /** v7.40.0: 이력/경력 계열 목록 읽기. 실패해도 [] 로 덮어쓰지 않고(=기존 화면 값 유지) 실패 사실을 loadFailures 에 남긴다.
+     *  예전에는 .catch(() => []) 로 실패가 "데이터가 없음"처럼 보여 문서가 사라진 것처럼 보였다. */
+    _safeCareerList(name, promise) {
+      return promise.then((rows) => { delete this.loadFailures[name]; return rows; }, (e) => {
+        this.loadFailures[name] = (e && (e.message || e.code)) || String(e);
+        // eslint-disable-next-line no-console
+        console.warn(`[목록 읽기 실패] ${name}: ${this.loadFailures[name]}`);
+        return null;
+      });
+    }
     async refreshAll() {
       const uid = this.user.id;
       const [
@@ -245,16 +256,16 @@
         this.store.list('bookmarks', { where: { user_id: uid }, orderBy: 'sort_order' }).catch(() => []),
         Promise.all(
           Object.values(CAREER_TABLES).map((table) =>
-            this.store.list(table, { where: { user_id: uid }, orderBy: 'sort_order' }).catch(() => [])
+            this._safeCareerList(table, this.store.list(table, { where: { user_id: uid }, orderBy: 'sort_order' }))
           )
         ),
         // 0024 미실행(테이블 없음)이어도 빈 목록으로 폴백한다.
         this.store.list('ddays', TABLE_STATE.ddays.opts(uid)).catch(() => []),
         // 0025 미실행(테이블 없음)이어도 빈 목록으로 폴백한다.
-        this.store.list('career_documents', TABLE_STATE.career_documents.opts(uid)).catch(() => []),
-        this.store.list('career_basic_info', TABLE_STATE.career_basic_info.opts(uid)).catch(() => []),
-        this.store.list('career_statements', TABLE_STATE.career_statements.opts(uid)).catch(() => []),
-        this.store.list('career_statement_versions', TABLE_STATE.career_statement_versions.opts(uid)).catch(() => []),
+        this._safeCareerList('career_documents', this.store.list('career_documents', TABLE_STATE.career_documents.opts(uid))),
+        this._safeCareerList('career_basic_info', this.store.list('career_basic_info', TABLE_STATE.career_basic_info.opts(uid))),
+        this._safeCareerList('career_statements', this.store.list('career_statements', TABLE_STATE.career_statements.opts(uid))),
+        this._safeCareerList('career_statement_versions', this.store.list('career_statement_versions', TABLE_STATE.career_statement_versions.opts(uid))),
         this.store.list('brokerage_accounts', { where: { user_id: uid }, orderBy: 'created_at' }).catch(() => []),
         this.store.list('stock_holdings', { where: { user_id: uid }, orderBy: 'created_at' }).catch(() => []),
         this.store.list('stock_trades', { where: { user_id: uid }, orderBy: 'traded_at' }).catch(() => []),
@@ -289,7 +300,7 @@
       this.profile = profile;
       this.bookmarks = bookmarks;
 
-      Object.keys(CAREER_TABLES).forEach((key, idx) => { this.career[key] = careerLists[idx]; });
+      Object.keys(CAREER_TABLES).forEach((key, idx) => { if (Array.isArray(careerLists[idx])) this.career[key] = careerLists[idx]; });
 
       this.playlistItems = playlistItems;
 
@@ -305,10 +316,10 @@
       this.projectStages = projectStages;
       this.projectStagesByProject = this._groupBy(projectStages, 'project_id');
       this.ddays = ddayRows;
-      this._setRows('career_documents', careerDocRows);
-      this._setRows('career_basic_info', careerBasicRows);
-      this._setRows('career_statements', careerStatementRows);
-      this._setRows('career_statement_versions', careerStatementVersionRows);
+      if (Array.isArray(careerDocRows)) this._setRows('career_documents', careerDocRows);
+      if (Array.isArray(careerBasicRows)) this._setRows('career_basic_info', careerBasicRows);
+      if (Array.isArray(careerStatementRows)) this._setRows('career_statements', careerStatementRows);
+      if (Array.isArray(careerStatementVersionRows)) this._setRows('career_statement_versions', careerStatementVersionRows);
       this._setRows('stock_asset_snapshots', assetSnapshotRows);
       this._setRows('routines', routineRows);
       this._setRows('routine_logs', routineLogRows);
@@ -1739,6 +1750,17 @@
         for (const a of this.getAttachments('career_documents', id)) await this.deleteAttachment(a.id).catch(() => {});
       }
       return this._optimisticRemove('career_documents', ids, () => Promise.all(ids.map((id) => this.store.softDelete('career_documents', id))));
+    }
+    /** v7.40.0: 삭제(숨김)한 양식 문서 / 경력기술서 지원 건 목록과 복구. 삭제 때 지운 첨부(양식 원본·최종본)는 되돌릴 수 없다. */
+    async listDeletedRows(table) {
+      if (!['career_documents', 'career_statements'].includes(table)) return [];
+      const rows = await this.store.listDeleted(table, { where: { user_id: this.user.id } });
+      return rows.sort((a, b) => String(b.deleted_at).localeCompare(String(a.deleted_at)));
+    }
+    async restoreRows(table, ids) {
+      if (!['career_documents', 'career_statements'].includes(table)) return;
+      await Promise.all(ids.map((id) => this.store.update(table, id, { deleted_at: null })));
+      await this.refreshTable(table);
     }
     /** 복제: 매칭 설정/값을 그대로 새 임시저장 문서로 만든다(양식 원본 첨부도 복사 — 원본을 지워도 복제본은 독립). */
     async duplicateCareerDocument(id) {
