@@ -5,7 +5,7 @@
     const S = window.AiService;
     const status = el('span', { class: 'text-muted', style: 'font-size:12px' }, '');
     const usageEl = el('div', { class: 'text-muted', style: 'font-size:12px; margin-top:4px' }, '');
-    const input = el('input', { class: 'nm-input', type: 'password', autocomplete: 'off', placeholder: 'AIza 로 시작하는 Gemini API 키', value: S.getKey(), style: 'flex:1; min-width:240px' });
+    const input = el('input', { class: 'nm-input', type: 'password', autocomplete: 'off', placeholder: 'Gemini API 키 (AIza… 또는 AQ.… 로 시작)', value: S.getKey(), style: 'flex:1; min-width:240px' });
     const modelSel = el('select', { class: 'nm-select', style: 'min-width:220px' }, [el('option', { value: S.getModel() }, `${S.getModel()} (현재)`)]);
     const refresh = () => {
       status.textContent = S.hasKey() ? '키 등록됨' : '미등록';
@@ -14,11 +14,11 @@
     refresh();
     const save = el('button', { class: 'nm-btn', type: 'button', onclick: () => {
       const v = input.value.trim();
-      if (v && !/^AIza[0-9A-Za-z_-]{30,}$/.test(v)) { toast('Gemini 키는 보통 "AIza"로 시작하는 39자리입니다. 복사한 값을 다시 확인해 주세요.', 'error'); return; }
+      if (v && !S.isKeyShape(v)) { toast('키 형식이 이상합니다(공백 없이 20자 이상). 복사한 값 앞뒤에 빈칸·줄바꿈이 없는지 확인해 주세요.', 'error'); return; }
       S.setKey(v); refresh(); toast(v ? 'Gemini 키를 저장했습니다. [연결 테스트]로 확인하세요.' : 'Gemini 키를 지웠습니다.', 'success');
     } }, '저장');
     const test = el('button', { class: 'nm-btn', type: 'button', onclick: async () => {
-      const v = input.value.trim(); if (v !== S.getKey()) { if (!/^AIza[0-9A-Za-z_-]{30,}$/.test(v)) { toast('키 형식이 올바르지 않습니다.', 'error'); return; } S.setKey(v); }
+      const v = input.value.trim(); if (v !== S.getKey()) { if (!S.isKeyShape(v)) { toast('키 형식이 올바르지 않습니다.', 'error'); return; } S.setKey(v); }
       const old = test.textContent; test.disabled = true; test.textContent = '확인 중…';
       try {
         const list = await S.listModels();
@@ -39,7 +39,7 @@
       el('ol', { style: 'font-size:12px; padding-left:18px; line-height:1.55' }, [
         step(1, 'Google AI Studio 접속', ['브라우저에서 ', el('a', { href: 'https://aistudio.google.com', target: '_blank', rel: 'noopener' }, 'aistudio.google.com'), ' 을 열고 Google 계정으로 로그인합니다(만 18세 이상). 약관 동의 창이 나오면 동의합니다.']),
         step(2, 'API 키 만들기', '왼쪽(또는 상단)의 "Get API key" → "Create API key"를 누릅니다. 프로젝트를 고르라고 하면 기존 프로젝트를 선택하거나 새로 만들게 두면 됩니다. 화면 문구는 Google 이 바꿀 수 있어 조금 다를 수 있습니다.'),
-        step(3, '키 복사', '만들어진 키(AIza… 로 시작)를 복사합니다. 이 키는 비밀번호와 같습니다 — 채팅·메일·GitHub 에 붙여넣지 마세요.'),
+        step(3, '키 복사', '만들어진 키를 복사합니다(예전 형식은 AIza…, 새 형식은 AQ.… 로 시작 — 둘 다 사용 가능). 이 키는 비밀번호와 같습니다 — 채팅·메일·GitHub 에 붙여넣지 마세요.'),
         step(4, '여기에 붙여넣기', '위 입력칸에 붙여넣고 [저장] → [연결 테스트 · 모델 목록]을 누릅니다. 성공하면 사용할 수 있는 모델 목록이 아래 선택칸에 나타납니다. 처음엔 이름에 "flash"가 들어간 모델(빠르고 무료 한도가 넉넉)을 쓰세요.'),
         step(5, '(권장) 키 보호', ['Google Cloud 콘솔 › API 및 서비스 › 사용자 인증 정보에서 이 키를 열어 ① "API 제한" → Generative Language API 만 선택, ② "애플리케이션 제한" → 웹사이트(HTTP 리퍼러) → ', el('code', {}, 'https://ejaeyoung.vercel.app/*'), ' 를 추가하세요. 키가 새어도 다른 곳에서는 못 쓰게 됩니다. (제한을 걸면 로컬 테스트 주소에서는 403 이 날 수 있습니다.)']),
         step(6, '키를 잃었거나 노출됐다면', 'AI Studio 의 키 목록에서 해당 키를 삭제하고 새로 만든 뒤 여기에 다시 저장하세요.'),

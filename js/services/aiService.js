@@ -13,7 +13,9 @@
 
   const getKey = () => getRaw(KEY).trim();
   const setKey = (v) => setRaw(KEY, v);
-  const hasKey = () => /^AIza[0-9A-Za-z_-]{30,}$/.test(getKey());
+  // 형식은 느슨하게 본다: 예전 키는 "AIza…", 새 키는 "AQ.…" 로 시작한다(Google 이 형식을 바꿔 왔다). 공백 없는 20자 이상 토큰이면 통과.
+  const isKeyShape = (v) => /^[0-9A-Za-z][0-9A-Za-z_.\-]{19,}$/.test(String(v || '').trim());
+  const hasKey = () => isKeyShape(getKey());
   const DEFAULT_MODEL = 'gemini-2.5-flash';
   const getModel = () => getRaw(MODEL).trim() || DEFAULT_MODEL;
   const setModel = (v) => setRaw(MODEL, v);
@@ -69,7 +71,7 @@
     return { text, model: m, truncated: !!(cand && cand.finishReason === 'MAX_TOKENS') };
   }
 
-  const api = { BASE, KEY, MODEL, DEFAULT_MODEL, getKey, setKey, hasKey, getModel, setModel, usage, listModels, generate, httpError };
+  const api = { isKeyShape, BASE, KEY, MODEL, DEFAULT_MODEL, getKey, setKey, hasKey, getModel, setModel, usage, listModels, generate, httpError };
   if (typeof window !== 'undefined') window.AiService = api;
   if (typeof globalThis !== 'undefined') globalThis.AiService = api;
 })();

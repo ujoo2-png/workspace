@@ -72,6 +72,9 @@ test('AiService: 키 형식·모델 목록 필터·generate 응답 파싱·오�
   const store = {}; globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
   assert.equal(S.hasKey(), false);
   S.setKey('AIza' + 'a'.repeat(35)); assert.equal(S.hasKey(), true);
+  S.setKey('AQ.' + 'Ab8R'.repeat(12)); assert.equal(S.hasKey(), true); // 새 키 형식
+  assert.equal(S.isKeyShape('짧은키'), false); assert.equal(S.isKeyShape('AQ.abc def' + 'x'.repeat(20)), false);
+  S.setKey('AIza' + 'a'.repeat(35));
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push({ url, init });

@@ -43,7 +43,7 @@ const txt = await card.innerText();
 expect('설정에 발급 방법(AI Studio·Create API key)', /aistudio\.google\.com/.test(txt) && /Create API key/.test(txt));
 expect('키 보호 안내(리퍼러 제한)', /ejaeyoung\.vercel\.app/.test(txt));
 expect('무료 티어 개인정보 경고', /사람 검토자|개선에 사용/.test(txt));
-await card.locator('input[type=password]').fill('AIza' + 'b'.repeat(35));
+await card.locator('input[type=password]').fill('AQ.' + 'Ab8R'.repeat(12));
 await card.locator('button:has-text("저장")').first().click();
 await card.locator('button:has-text("연결 테스트")').click(); await page.waitForTimeout(800);
 const opts = await card.locator('select option').allInnerTexts();
