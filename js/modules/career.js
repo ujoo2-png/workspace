@@ -287,10 +287,12 @@
 
     // 확장 탭: 📄 양식 문서(지연 로딩) / 👤 기본정보
     const EXTRA_TABS = [
-      { key: 'docs', label: '양식 문서', icon: '📄', accent: true },
+      { key: 'docs', label: '양식 문서', icon: '📄' },
+      { key: 'statement', label: '경력기술서', icon: '📝', accent: true },
       { key: 'basic', label: '기본정보', icon: '👤' },
     ];
     const docsHost = el('div', { class: 'career-docs-host' });
+    const statementHost = el('div', { class: 'career-statement-host' });
     let docsApi = null;
     let docsState = 'idle'; // idle | loading | ready | error
 
@@ -336,7 +338,8 @@
           )
         )
       );
-      if (activeCat === 'docs') { container.append(docsHost); mountDocs(); } else if (activeCat === 'basic') container.append(basicInfoSection());
+      if (activeCat === 'statement') { container.append(statementHost); window.renderCareerStatements(statementHost); }
+      else if (activeCat === 'docs') { container.append(docsHost); mountDocs(); } else if (activeCat === 'basic') container.append(basicInfoSection());
       else if (!isExtra) container.append(categorySection(cat));
     }
 

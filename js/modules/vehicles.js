@@ -11,31 +11,31 @@
   const MAINTENANCE_RULES = {
     gasoline: [
       { key: 'engine_oil', label: '엔진오일 교체', keywords: ['엔진오일', '오일교체', '오일'], intervalKm: 10000, intervalMonths: 12 },
-      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], intervalKm: 10000, intervalMonths: 12 },
+      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], also: ['타이어교체', '타이어 교체', '타이어 교환'], intervalKm: 15000, intervalMonths: 12 },
       { key: 'tire_replace', label: '타이어 교체', keywords: ['타이어교체', '타이어 교체'], intervalKm: 40000, intervalMonths: 48 },
       { key: 'brake_pad', label: '브레이크 패드 점검', keywords: ['브레이크'], intervalKm: 30000, intervalMonths: 36 },
     ],
     diesel: [
       { key: 'engine_oil', label: '엔진오일 교체(디젤)', keywords: ['엔진오일', '오일교체', '오일'], intervalKm: 10000, intervalMonths: 12 },
-      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], intervalKm: 10000, intervalMonths: 12 },
+      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], also: ['타이어교체', '타이어 교체', '타이어 교환'], intervalKm: 15000, intervalMonths: 12 },
       { key: 'tire_replace', label: '타이어 교체', keywords: ['타이어교체', '타이어 교체'], intervalKm: 40000, intervalMonths: 48 },
       { key: 'brake_pad', label: '브레이크 패드 점검', keywords: ['브레이크'], intervalKm: 30000, intervalMonths: 36 },
       { key: 'urea', label: '요소수(AdBlue) 보충', keywords: ['요소수', 'adblue', '애드블루'], intervalKm: 8000, intervalMonths: 6 },
     ],
     hybrid: [
       { key: 'engine_oil', label: '엔진오일 교체', keywords: ['엔진오일', '오일교체', '오일'], intervalKm: 15000, intervalMonths: 12 },
-      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], intervalKm: 10000, intervalMonths: 12 },
+      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], also: ['타이어교체', '타이어 교체', '타이어 교환'], intervalKm: 15000, intervalMonths: 12 },
       { key: 'tire_replace', label: '타이어 교체', keywords: ['타이어교체', '타이어 교체'], intervalKm: 40000, intervalMonths: 48 },
       { key: 'hybrid_battery_check', label: '하이브리드 배터리 점검', keywords: ['배터리 점검', '하이브리드 배터리'], intervalKm: 40000, intervalMonths: 24 },
     ],
     ev: [
-      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], intervalKm: 10000, intervalMonths: 12 },
+      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], also: ['타이어교체', '타이어 교체', '타이어 교환'], intervalKm: 15000, intervalMonths: 12 },
       { key: 'tire_replace', label: '타이어 교체', keywords: ['타이어교체', '타이어 교체'], intervalKm: 40000, intervalMonths: 48 },
       { key: 'coolant_check', label: '냉각수/감속기 오일 점검', keywords: ['냉각수', '감속기'], intervalKm: 40000, intervalMonths: 24 },
     ],
     lpg: [
       { key: 'engine_oil', label: '엔진오일 교체', keywords: ['엔진오일', '오일교체', '오일'], intervalKm: 8000, intervalMonths: 12 },
-      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], intervalKm: 10000, intervalMonths: 12 },
+      { key: 'tire_rotation', label: '타이어 위치교환(로테이션)', keywords: ['로테이션', '위치교환'], also: ['타이어교체', '타이어 교체', '타이어 교환'], intervalKm: 15000, intervalMonths: 12 },
       { key: 'lpg_filter', label: 'LPG 연료필터 점검', keywords: ['연료필터', 'lpg필터'], intervalKm: 20000, intervalMonths: 24 },
     ],
   };
@@ -69,37 +69,48 @@
 
   // 정비 항목별 다음 예상 시기를 계산한다. 최근 같은 항목 기록이 있으면 그 주행거리/날짜를
   // 기준으로, 없으면 "권장 주기" 참고 정보만 안내한다.
+  // v7.38.0: 항목별 주기(km/개월)를 차량별로 바꿔 저장할 수 있다(설정 동기화 키 workspace:vehicle:intervals).
+  const INTERVALS_KEY = 'workspace:vehicle:intervals';
+  function getIntervals() { try { return JSON.parse(window.settingsSync.get(INTERVALS_KEY) || '{}') || {}; } catch { return {}; } }
+  function setInterval_(vehicleId, ruleKey, val) {
+    const all = getIntervals(); all[vehicleId] = all[vehicleId] || {};
+    if (val) all[vehicleId][ruleKey] = val; else delete all[vehicleId][ruleKey];
+    window.settingsSync.set(INTERVALS_KEY, JSON.stringify(all));
+  }
+
+  // 정비 항목별 다음 예상 시기: 마지막 기록(같은 항목 + 관련 항목) 기준으로 목표 주행거리·기간을 정하고,
+  // 하루 평균 주행거리를 "전체 일평균"과 "최근 90일 이동평균" 두 가지로 각각 계산해 근거와 함께 보여 준다.
   function buildMaintenanceSuggestions(vehicle, maints, odometerSeries, dailyKm, today) {
+    const VL = window.VehicleLogic;
     const rules = getMaintenanceRules(vehicle.fuel_type);
-    const currentOdo = odometerSeries.length ? odometerSeries[odometerSeries.length - 1].odometer : null;
+    const mine = getIntervals()[vehicle.id] || {};
     return rules.map((rule) => {
+      const ov = mine[rule.key] || {};
+      const intervalKm = ov.km || rule.intervalKm;
+      const intervalMonths = ov.months || rule.intervalMonths;
+      const kws = [...rule.keywords, ...(rule.also || [])];
       const matches = (maints || [])
-        .filter((m) => rule.keywords.some((k) => (m.item || '').toLowerCase().includes(k.toLowerCase())))
+        .filter((m) => kws.some((k) => (m.item || '').toLowerCase().includes(k.toLowerCase())))
         .slice()
         .sort((a, b) => (a.service_date || '').localeCompare(b.service_date || ''));
       const last = matches[matches.length - 1];
-
-      if (!last) {
-        return { ...rule, status: 'unknown', text: `기록 없음 · 일반 권장 주기 ${rule.intervalKm.toLocaleString()}km 또는 ${rule.intervalMonths}개월` };
-      }
-
-      let predictedDate = null;
-      let remainingKm = null;
-      if (typeof last.odometer === 'number' && currentOdo !== null && dailyKm) {
-        const dueOdo = last.odometer + rule.intervalKm;
-        remainingKm = dueOdo - currentOdo;
-        predictedDate = remainingKm <= 0 ? today : addDays(today, Math.ceil(remainingKm / dailyKm));
-      } else if (last.service_date) {
-        predictedDate = addDays(last.service_date, rule.intervalMonths * 30);
-      }
-
-      if (!predictedDate) {
-        return { ...rule, status: 'unknown', text: `마지막 ${last.service_date || '?'} · 주행거리 기록을 추가하면 예측할 수 있어요` };
-      }
-      const dDay = diffDays(today, predictedDate);
+      const base = { ...rule, intervalKm, intervalMonths, customized: !!(ov.km || ov.months) };
+      if (!last) return { ...base, status: 'unknown', text: `기록 없음 · 일반 권장 주기 ${intervalKm.toLocaleString()}km 또는 ${intervalMonths}개월` };
+      // 기록에 직접 적은 "다음 정비 예정" 값은 이 항목의 주기보다 우선한다(다른 항목 기록에서 가져온 값이면 무시).
+      const own = rule.keywords.some((k) => (last.item || '').toLowerCase().includes(k.toLowerCase()));
+      const f = VL.forecast(own ? last : { ...last, next_due_date: null, next_due_odometer: null }, { intervalKm, intervalMonths, series: odometerSeries, today });
+      if (!f || !f.pick) return { ...base, status: 'unknown', text: `마지막 ${last.service_date || '?'} · 주행거리 기록을 추가하면 예측할 수 있어요` };
+      const dDay = diffDays(today, f.pick.date);
       const status = dDay < 0 ? 'overdue' : dDay <= 14 ? 'soon' : 'ok';
-      const kmText = remainingKm !== null ? ` · 약 ${Math.max(0, Math.round(remainingKm)).toLocaleString()}km 남음` : '';
-      return { ...rule, status, dDay, predictedDate, text: `${predictedDate} 예상 (D${dDay >= 0 ? '-' + dDay : '+' + -dDay})${kmText}` };
+      const kmText = f.remainingKm !== null ? ` · ${f.remainingKm <= 0 ? '주행거리 도달' : `약 ${Math.round(f.remainingKm).toLocaleString()}km 남음`}` : '';
+      const md = (d) => String(d).slice(5);
+      const why = [];
+      if (f.byAll) why.push(`일평균 ${f.byAll.perDay.toFixed(1)}km → ${f.byAll.date}`); else why.push('일평균: 기록 부족');
+      if (f.byMoving) why.push(`최근 90일 ${f.byMoving.perDay.toFixed(1)}km/일 → ${f.byMoving.date}`); else why.push('이동평균: 최근 90일 기록 부족');
+      if (f.timeDate) why.push(`기간(${intervalMonths}개월) → ${f.timeDate}`);
+      const basisText = f.pick.basis === 'moving' ? '이동평균' : f.pick.basis === 'all' ? '일평균' : '기간';
+      void md;
+      return { ...base, status, dDay, predictedDate: f.pick.date, text: `${f.pick.date} 예상 (D${dDay >= 0 ? '-' + dDay : '+' + -dDay}) · ${basisText} 기준${kmText}`, why: `기준: ${last.item} ${last.service_date}${typeof last.odometer === 'number' ? ' · ' + last.odometer.toLocaleString() + 'km' : ''} → 목표 ${f.targetOdo != null ? f.targetOdo.toLocaleString() + 'km' : '-'} | ${why.join(' | ')}` };
     });
   }
 
@@ -221,7 +232,11 @@
                 aiSuggestions.map((s) =>
                   el('div', { class: 'ai-suggest-row' }, [
                     el('span', { class: `nm-badge ${s.status === 'overdue' ? 'nm-badge--critical' : s.status === 'soon' ? 'nm-badge--warning' : ''}` }, s.label),
-                    el('span', { class: 'text-muted', style: 'font-size:12px' }, s.text),
+                    el('span', { class: 'text-muted', style: 'font-size:12px' }, [
+                      s.text,
+                      el('button', { class: 'nm-btn nm-btn--icon', title: `주기 변경 (현재 ${s.intervalKm.toLocaleString()}km / ${s.intervalMonths}개월${s.customized ? ' · 사용자 설정' : ''})`, style: 'margin-left:4px', onclick: () => openIntervalForm(v, s) }, '⚙'),
+                      s.why ? el('div', { style: 'font-size:11px; opacity:.8; margin-top:2px' }, s.why) : null,
+                    ])
                   ])
                 )
               ),
@@ -526,7 +541,7 @@
                 el('div', { class: 'item-row' }, [
                   el('div', { class: 'item-row__main' }, [
                     el('div', { class: 'item-row__title' }, `${f.logged_at}`),
-                    el('div', { class: 'item-row__meta' }, `${f.amount ? f.amount + 'L/kWh · ' : ''}${f.cost ? Number(f.cost).toLocaleString() + '원' : ''}${f.odometer ? ' · ' + f.odometer + 'km' : ''}`),
+                    el('div', { class: 'item-row__meta' }, `${f.amount ? Number(f.amount).toFixed(2) + 'L/kWh · ' : ''}${f.cost ? Number(f.cost).toLocaleString() + '원' : ''}${f.odometer ? ' · ' + f.odometer + 'km' : ''}`),
                   ]),
                   el('button', { class: 'nm-btn nm-btn--icon nm-btn--danger', title: '삭제', onclick: async () => { await appState.deleteFuelLog(f.id); openHistory(v, maints, appState.fuelLogsByVehicle[v.id] || []); } }, '🗑'),
                 ])
@@ -655,7 +670,7 @@
           const form = el('form', { class: 'stack' });
           form.append(
             field('날짜', el('input', { class: 'nm-input', type: 'date', name: 'logged_at', required: true, value: todayISO() })),
-            field('주유/충전량(선택)', el('input', { class: 'nm-input', type: 'number', step: '0.1', name: 'amount' })),
+            field('주유/충전량(선택)', el('input', { class: 'nm-input', type: 'number', step: '0.01', min: '0', inputmode: 'decimal', placeholder: '예: 38.45', name: 'amount' })),
             field('비용(원, 선택)', el('input', { class: 'nm-input', type: 'number', name: 'cost' })),
             field('주행거리(km, 선택)', el('input', { class: 'nm-input', type: 'number', name: 'odometer' }))
           );
@@ -666,7 +681,7 @@
             try {
               await appState.addFuelLog(v.id, {
                 logged_at: fd.get('logged_at'),
-                amount: fd.get('amount') ? Number(fd.get('amount')) : null,
+                amount: fd.get('amount') ? Math.round(Number(fd.get('amount')) * 100) / 100 : null,
                 cost: fd.get('cost') ? Number(fd.get('cost')) : null,
                 odometer: fd.get('odometer') ? Number(fd.get('odometer')) : null,
               });
@@ -687,6 +702,30 @@
         select.append(el('option', { value, selected: value === selected || undefined }, label));
       }
       return select;
+    }
+
+    function openIntervalForm(v, s) {
+      openModal({
+        title: `${s.label} — 점검 주기`,
+        contentBuilder(body, close) {
+          const form = el('form', { class: 'stack' });
+          form.append(
+            field('주행거리 주기(km)', el('input', { class: 'nm-input', type: 'number', name: 'km', min: '1', value: s.intervalKm })),
+            field('기간 주기(개월)', el('input', { class: 'nm-input', type: 'number', name: 'months', min: '1', value: s.intervalMonths })),
+            el('p', { class: 'text-muted', style: 'font-size:11px' }, '정비 기록에 "다음 정비 예정 주행거리/예정일"을 직접 적었다면 그 값이 먼저 쓰입니다. 주행거리·기간 중 먼저 오는 날짜를 보여 줍니다.'),
+            el('div', { class: 'row', style: 'gap:8px' }, [
+              el('button', { class: 'nm-btn nm-btn--primary', type: 'submit', style: 'flex:1' }, '저장'),
+              el('button', { class: 'nm-btn', type: 'button', onclick: () => { setInterval_(v.id, s.key, null); close(); draw(); } }, '기본값으로'),
+            ])
+          );
+          form.addEventListener('submit', (e) => {
+            e.preventDefault(); const fd = new FormData(form);
+            setInterval_(v.id, s.key, { km: Number(fd.get('km')) || undefined, months: Number(fd.get('months')) || undefined });
+            close(); draw();
+          });
+          body.append(form);
+        },
+      });
     }
 
     function field(label, node) {

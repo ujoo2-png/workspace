@@ -73,7 +73,16 @@
     const appState = window.appState;
     appState.user = user;
     buildShell();
-    await appState.refreshAll();
+    // v7.38.0: 초기 데이터 로드가 실패해도(일부 테이블 오류·일시적 네트워크) 라우터는 반드시 시작해
+    // #view-root 가 빈 채로 남지 않게 한다. 인증·초기 데이터가 확정되면 현재 해시 화면을 즉시 1회 그린다.
+    try {
+      await appState.refreshAll();
+    } catch (e) {
+      console.error('초기 데이터 로드 실패(화면은 계속 표시):', e);
+      window.toast('일부 데이터를 불러오지 못했습니다. 새로고침(F5)하면 다시 시도합니다.', 'error');
+    }
+    registerRoutes();
+    window.startRouter();
 
     let newAlerts = [];
     try {
@@ -90,8 +99,6 @@
       console.warn('브리핑 자동 수집 건너뜀(계속 진행):', e);
     }
 
-    registerRoutes();
-    window.startRouter();
     if (window.startMedReminder) window.startMedReminder(); // 복약 시간 알림(앱이 열려 있을 때만)
     updateNavBadge();
     appState.addEventListener('change', updateNavBadge);

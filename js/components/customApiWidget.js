@@ -41,6 +41,23 @@
     return el('pre', { style: 'white-space:pre-wrap; font-size:12px; max-height:240px; overflow:auto' }, escapeHtml(String(data)));
   }
 
+  // v7.38.0: 수출입은행 환율 — null 필드를 그대로 찍지 않고 유효한 통화만 표로 보여 준다.
+  function renderFx(result) {
+    if (result.pending || !result.data.length) {
+      return el('div', { class: 'text-muted', style: 'font-size:13px' }, `⏳ 고시 대기 중 — 주말·공휴일이거나 평일 오전 11시 전에는 환율이 아직 고시되지 않습니다.${result.message ? ` (${escapeHtml(result.message)})` : ''}`);
+    }
+    const d = result.fxDate ? `${result.fxDate.slice(0, 4)}-${result.fxDate.slice(4, 6)}-${result.fxDate.slice(6, 8)}` : '';
+    const major = ['USD', 'JPY(100)', 'EUR', 'CNH', 'GBP'];
+    const rows = [...result.data].sort((a, b) => (major.indexOf(a.unit) + 99) % 99 - (major.indexOf(b.unit) + 99) % 99).slice(0, 8);
+    const fmt = (n) => (n == null ? '-' : Number(String(n).replace(/,/g, '')).toLocaleString('ko-KR'));
+    const list = el('div', { class: 'item-list' }, rows.map((r) => el('div', { class: 'item-row' }, [
+      el('div', { class: 'item-row__main' }, [el('div', { style: 'font-size:13px; font-weight:600' }, `${escapeHtml(r.unit)} ${escapeHtml(r.name || '')}`)]),
+      el('div', { style: 'font-weight:700' }, fmt(r.rate)),
+    ])));
+    const note = result.stale ? `⚠️ 오늘 값을 못 받아 최근 정상값(${d})을 표시합니다.` : (d ? `고시일 ${d} · 매매기준율(원)` : '');
+    return el('div', {}, [list, el('div', { class: 'text-muted', style: 'font-size:11px; margin-top:6px' }, note)]);
+  }
+
   function apiCard(api) {
     const card = el('div', { class: 'nm-card', style: 'margin-top:16px' });
     const body = el('div', { style: 'margin-top:8px' }, [el('div', { class: 'text-muted' }, '불러오는 중…')]);
@@ -60,7 +77,7 @@
         const result = await window.fetchCustomApi(api, { force });
         body.innerHTML = '';
         body.append(
-          result.kind === 'json' ? renderJsonPreview(result.data) : el('pre', { style: 'white-space:pre-wrap; font-size:12px; max-height:240px; overflow:auto' }, escapeHtml(String(result.data).slice(0, 4000)))
+          result.kind === 'fx' ? renderFx(result) : result.kind === 'json' ? renderJsonPreview(result.data) : el('pre', { style: 'white-space:pre-wrap; font-size:12px; max-height:240px; overflow:auto' }, escapeHtml(String(result.data).slice(0, 4000)))
         );
         body.append(el('div', { class: 'text-muted', style: 'font-size:10px; margin-top:6px' }, `마지막 갱신: ${new Date(result.fetchedAt).toLocaleString('ko-KR')}${result.viaProxy ? '' : ' · 직접 호출'}`));
       } catch (e) {

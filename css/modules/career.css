@@ -110,3 +110,34 @@ body.cd-dragging { cursor: col-resize; user-select: none; }
 .cd-finals, .cd-attach { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; }
 .cd-finals h3, .cd-attach h3 { margin: 0 0 8px; font-size: 14px; }
 .cd-final { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 4px 0; font-size: 13px; }
+
+/* v7.38.0 경력기술서 · 공고 매칭 */
+.cs-cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .cs-cols { grid-template-columns: 1fr; } }
+.cs-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+@media (max-width: 700px) { .cs-grid3 { grid-template-columns: 1fr; } }
+.cs-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.cs-ta { width: 100%; min-height: 240px; resize: vertical; font-family: inherit; line-height: 1.5; box-sizing: border-box; }
+.cs-panel { border: 1px solid var(--border, #d8dce3); border-radius: 12px; padding: 14px; position: sticky; top: 8px; }
+.cs-scores { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.cs-score { text-align: center; min-width: 84px; }
+.cs-score__lab { font-size: 11px; color: var(--text-muted, #6b7280); }
+.cs-score__num { font-size: 30px; font-weight: 800; line-height: 1.1; }
+.cs-score__num.is-good { color: #16a34a; } .cs-score__num.is-mid { color: #d97706; } .cs-score__num.is-low { color: #dc2626; }
+.cs-arrow { font-size: 20px; color: var(--text-muted, #6b7280); }
+.cs-delta { font-weight: 700; padding: 3px 10px; border-radius: 999px; background: rgba(120,120,120,.12); font-size: 13px; }
+.cs-delta.is-up { background: rgba(22,163,74,.15); color: #16a34a; } .cs-delta.is-down { background: rgba(220,38,38,.15); color: #dc2626; }
+.cs-bar { margin: 8px 0; }
+.cs-bar__top { display: flex; justify-content: space-between; font-size: 12px; }
+.cs-bar__track { height: 8px; border-radius: 99px; background: rgba(120,120,120,.18); overflow: hidden; margin: 4px 0; }
+.cs-bar__fill { height: 100%; border-radius: 99px; } .cs-bar__fill.is-good { background: #16a34a; } .cs-bar__fill.is-mid { background: #d97706; } .cs-bar__fill.is-low { background: #dc2626; }
+.cs-sub { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; text-align: center; }
+.cs-conds { margin: 8px 0; padding-left: 18px; font-size: 12px; }
+.cs-chips, .cs-legend { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
+.cs-chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid transparent; }
+.cs-chip.is-hit { background: rgba(22,163,74,.14); color: #15803d; } .cs-chip.is-syn { background: rgba(217,119,6,.15); color: #b45309; }
+.cs-chip.is-evi { background: rgba(37,99,235,.14); color: #1d4ed8; } .cs-chip.is-miss { background: rgba(220,38,38,.12); color: #b91c1c; }
+.cs-sugs { display: flex; flex-direction: column; gap: 6px; }
+.cs-sug { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 12px; padding: 8px; border-radius: 8px; background: rgba(120,120,120,.08); }
+.cs-sug__tag { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: rgba(37,99,235,.15); }
+.cs-sug--gap .cs-sug__tag { background: rgba(220,38,38,.15); } .cs-sug--reword .cs-sug__tag { background: rgba(217,119,6,.18); }
